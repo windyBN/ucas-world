@@ -68,6 +68,17 @@ export async function OPTIONS() {
   });
 }
 
+function recordAuthMetrics(action, status, durationMs) {
+  try {
+    if (typeof metric === 'function') {
+      metric('ucas.auth.request', 1, { action, status: String(status) });
+      metric('ucas.auth.duration_ms', durationMs, { action });
+    }
+  } catch {
+    // no-op outside supported runtime
+  }
+}
+
 export async function GET(request) {
   const startMs = Date.now();
   const url = new URL(request.url);
@@ -80,8 +91,7 @@ export async function GET(request) {
     authHeader,
     store: vercelStore,
   });
-  metric.count('ucas.auth.request', 1, { action, status: String(res.status) });
-  metric.distribution('ucas.auth.duration_ms', Date.now() - startMs, { action }, 'millisecond');
+  recordAuthMetrics(action, res.status, Date.now() - startMs);
   return jsonResponse(res.data, res.status);
 }
 
@@ -102,7 +112,6 @@ export async function POST(request) {
     authHeader,
     store: vercelStore,
   });
-  metric.count('ucas.auth.request', 1, { action, status: String(res.status) });
-  metric.distribution('ucas.auth.duration_ms', Date.now() - startMs, { action }, 'millisecond');
+  recordAuthMetrics(action, res.status, Date.now() - startMs);
   return jsonResponse(res.data, res.status);
 }
