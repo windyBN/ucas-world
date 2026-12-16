@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildAvatar, createSpeechBubble } from '../avatar/AvatarBuilder.js';
+import { buildAvatar, createSpeechBubble, updateAvatarHpBar } from '../avatar/AvatarBuilder.js';
 import { animateAvatar } from '../avatar/AvatarAnimator.js';
 import { buildVehicleMesh } from '../vehicles/VehicleBuilder.js';
 import { getVehicleSpec } from '../vehicles/VehicleCatalog.js';
@@ -32,12 +32,17 @@ export class MultiplayerClient {
     this.localVehicleId = null;
     this.localSpeed = 0;
     this.localSteer = 0;
+    this.localHp = 100;
+    this.localRidingDriverId = null;
+    this.localSeatIndex = 0;
 
     this.reconnectTimer = null;
     this.pingTimer = null;
     this.cloudTimer = null;
     this.cloudInFlight = false;
     this.lastChatSeq = 0;
+    this.lastHitSeq = 0;
+    this.seenHitIds = new Set();
     this.cloudBootstrapped = false;
     this.everConnectedWs = false;
     this.staticCloudMode = false;
@@ -151,6 +156,12 @@ export class MultiplayerClient {
           r.anim = msg.anim || 'idle';
           r.speed = Number(msg.speed || 0);
           r.steer = Number(msg.steer || 0);
+          if (typeof msg.hp === 'number') {
+            r.hp = msg.hp;
+            updateAvatarHpBar(r.avatar, r.hp, 100);
+          }
+          r.ridingDriverId = msg.ridingDriverId || null;
+          r.seatIndex = Number(msg.seatIndex || 0);
           const nextVeh = msg.vehicleId || (msg.bike ? 'bike' : null);
           if (r.vehicleId !== nextVeh) {
             this._setRemoteVehicle(r, nextVeh);
@@ -178,6 +189,8 @@ export class MultiplayerClient {
       } else if (msg.type === 'horn') {
         const r = this.remotes.get(msg.id);
         if (r) this.showBubbleOnAvatar(r.avatar, '🔊 嘀嘀！让一让~');
+      } else if (msg.type === 'hit') {
+        this._handleIncomingHit(msg);
       }
     });
 
@@ -238,7 +251,11 @@ export class MultiplayerClient {
           vehicleId: this.localVehicleId,
           speed: Number(this.localSpeed.toFixed(2)),
           steer: Number(this.localSteer.toFixed(2)),
+          hp: Math.round(this.localHp),
+          ridingDriverId: this.localRidingDriverId,
+          seatIndex: this.localSeatIndex,
           sinceChatSeq: this.lastChatSeq,
+          sinceHitSeq: this.lastHitSeq,
           ...extra,
         }),
       });
@@ -283,6 +300,12 @@ export class MultiplayerClient {
             existing.anim = p.anim || 'idle';
             existing.speed = Number(p.speed || 0);
             existing.steer = Number(p.steer || 0);
+            if (typeof p.hp === 'number') {
+              existing.hp = p.hp;
+              updateAvatarHpBar(existing.avatar, existing.hp, 100);
+            }
+            existing.ridingDriverId = p.ridingDriverId || null;
+            existing.seatIndex = Number(p.seatIndex || 0);
             const nextVeh = p.vehicleId || null;
             if (existing.vehicleId !== nextVeh) {
               this._setRemoteVehicle(existing, nextVeh);
@@ -323,6 +346,17 @@ export class MultiplayerClient {
         }
       } else if (typeof data.chatSeq === 'number' && !this.cloudBootstrapped) {
         this.lastChatSeq = data.chatSeq;
+      }
+
+      // Process newly arrived PvP / vehicle collision hit events!
+      if (Array.isArray(data.hits) && data.hits.length > 0) {
+        for (const h of data.hits) {
+          if (h.seq <= this.lastHitSeq) continue;
+          this.lastHitSeq = h.seq;
+          if (this.cloudBootstrapped) this._handleIncomingHit(h);
+        }
+      } else if (typeof data.hitSeq === 'number' && !this.cloudBootstrapped) {
+        this.lastHitSeq = data.hitSeq;
       }
 
       this.cloudBootstrapped = true;
@@ -401,13 +435,34 @@ export class MultiplayerClient {
       anim: data.anim || 'idle',
       speed: Number(data.speed || 0),
       steer: Number(data.steer || 0),
+      hp: typeof data.hp === 'number' ? data.hp : 100,
+      ridingDriverId: data.ridingDriverId || null,
+      seatIndex: Number(data.seatIndex || 0),
       profile: data.profile || {},
       profileSig: JSON.stringify(data.profile || {}),
       lastHornTs: data.hornTs || 0,
     };
+    updateAvatarHpBar(avatar, entry.hp, 100);
     const initVeh = data.vehicleId || (data.bike ? 'bike' : null);
     if (initVeh) this._setRemoteVehicle(entry, initVeh);
     this.remotes.set(data.id, entry);
+  }
+
+  _handleIncomingHit(hit) {
+    if (!hit?.hitId || this.seenHitIds.has(hit.hitId)) return;
+    this.seenHitIds.add(hit.hitId);
+    if (this.seenHitIds.size > 120) {
+      const first = this.seenHitIds.values().next().value;
+      this.seenHitIds.delete(first);
+    }
+    if (hit.targetId === this.myId) {
+      this.callbacks.onHitReceived?.(hit);
+    } else {
+      const victim = this.remotes.get(hit.targetId);
+      if (victim) {
+        this.callbacks.onRemoteHitVisual?.(hit, victim);
+      }
+    }
   }
 
   showBubbleOnAvatar(avatar, text) {
@@ -421,18 +476,21 @@ export class MultiplayerClient {
     avatar.userData.speechTimer = 5.5;
   }
 
-  sendMove(pos, rotY, anim, bike, vehicleId = null, speed = 0, steer = 0) {
+  sendMove(pos, rotY, anim, bike, vehicleId = null, speed = 0, steer = 0, hp = 100, ridingDriverId = null, seatIndex = 0) {
     const prevVeh = this.localVehicleId;
+    const prevRide = this.localRidingDriverId;
     this.localPos = [pos.x, pos.y, pos.z];
     this.localRotY = rotY;
     this.localAnim = anim;
     this.localVehicleId = vehicleId;
     this.localSpeed = speed;
     this.localSteer = steer;
+    this.localHp = hp;
+    this.localRidingDriverId = ridingDriverId;
+    this.localSeatIndex = seatIndex;
 
     if (this.transport === 'cloud') {
-      // Immediately push vehicle change without waiting for next 450ms tick!
-      if (prevVeh !== vehicleId) this._cloudSyncNow();
+      if (prevVeh !== vehicleId || prevRide !== ridingDriverId) this._cloudSyncNow();
       return;
     }
 
@@ -448,7 +506,51 @@ export class MultiplayerClient {
       vehicleId: vehicleId || null,
       speed: Number(speed.toFixed(2)),
       steer: Number(steer.toFixed(2)),
+      hp: Math.round(hp),
+      ridingDriverId: ridingDriverId || null,
+      seatIndex: seatIndex || 0,
     });
+  }
+
+  sendHit(targetId, damage, knockback, kind = 'punch') {
+    const hitId = `h_${this.myId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const payload = { hitId, targetId, damage, knockback, kind };
+    if (this.transport === 'cloud') {
+      this._cloudSyncNow({ hitEvent: payload });
+    } else if (this.connected) {
+      this._send({ type: 'hit', ...payload });
+    }
+  }
+
+  getNearestBoardableDriver(playerPos, maxDist = 5.8) {
+    let best = null;
+    let bestD = maxDist;
+    for (const r of this.remotes.values()) {
+      if (!r.vehicleId) continue;
+      const spec = getVehicleSpec(r.vehicleId);
+      if (!spec.passengerSeats?.length) continue;
+      const d = r.currentPos.distanceTo(playerPos);
+      if (d < bestD) {
+        bestD = d;
+        best = r;
+      }
+    }
+    return best;
+  }
+
+  getFreeSeatIndexForDriver(driverId) {
+    const driver = this.remotes.get(driverId);
+    if (!driver?.vehicleId) return 0;
+    const spec = getVehicleSpec(driver.vehicleId);
+    const total = spec.passengerSeats?.length || 1;
+    const used = new Set();
+    for (const r of this.remotes.values()) {
+      if (r.ridingDriverId === driverId) used.add(r.seatIndex || 0);
+    }
+    for (let i = 0; i < total; i++) {
+      if (!used.has(i)) return i;
+    }
+    return 0;
   }
 
   sendChat(text) {
@@ -516,9 +618,11 @@ export class MultiplayerClient {
     return this.remotes.get(id) || null;
   }
 
-  update(dt, elapsed) {
+  update(dt, elapsed, localPlayerInfo = null) {
     const posLerp = this.transport === 'cloud' ? Math.min(1, dt * 6.5) : Math.min(1, dt * 11);
+    // First pass: update drivers & on-foot players
     for (const r of this.remotes.values()) {
+      if (r.ridingDriverId) continue;
       r.currentPos.lerp(r.targetPos, posLerp);
       let diff = r.targetYaw - r.currentYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -558,6 +662,50 @@ export class MultiplayerClient {
       }
 
       animateAvatar(r.avatar, r.anim, dt, elapsed);
+    }
+
+    // Second pass: seat remote passengers smoothly inside their driver's vehicle (either OUR vehicle or another remote player's!)
+    for (const r of this.remotes.values()) {
+      if (!r.ridingDriverId) continue;
+      let dPos = null;
+      let dYaw = 0;
+      let dVehId = null;
+
+      if (localPlayerInfo && r.ridingDriverId === this.myId && localPlayerInfo.vehicleId) {
+        dPos = localPlayerInfo.pos;
+        dYaw = localPlayerInfo.yaw;
+        dVehId = localPlayerInfo.vehicleId;
+      } else {
+        const drv = this.remotes.get(r.ridingDriverId);
+        if (drv && drv.vehicleId) {
+          dPos = drv.currentPos;
+          dYaw = drv.currentYaw;
+          dVehId = drv.vehicleId;
+        }
+      }
+
+      if (dPos && dVehId) {
+        const spec = getVehicleSpec(dVehId);
+        const seats = spec.passengerSeats || [[0.36, 0.2, 0]];
+        const [sx, sy, sz] = seats[(r.seatIndex || 0) % seats.length];
+        const cosY = Math.cos(dYaw);
+        const sinY = Math.sin(dYaw);
+        r.currentPos.copy(dPos);
+        r.currentYaw = dYaw;
+        r.avatar.scale.setScalar(spec.seatScale || 0.9);
+        r.avatar.position.set(
+          dPos.x + sx * cosY + sz * sinY,
+          dPos.y + sy,
+          dPos.z - sx * sinY + sz * cosY
+        );
+        r.avatar.rotation.y = dYaw;
+        animateAvatar(r.avatar, spec.riderPose === 'drive' ? 'drive' : 'sit', dt, elapsed);
+      } else {
+        r.currentPos.lerp(r.targetPos, posLerp);
+        r.avatar.scale.setScalar(1.0);
+        r.avatar.position.copy(r.currentPos);
+        animateAvatar(r.avatar, r.anim, dt, elapsed);
+      }
     }
   }
 }

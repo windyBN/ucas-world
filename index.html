@@ -136,7 +136,10 @@
 
       <!-- In-World HUD -->
       <div id="hud" class="hud hidden">
-        <!-- Top Left: Brand, Location & Online Counter -->
+        <!-- Red Screen-Edge Damage Flash Vignette -->
+        <div id="damage-flash" class="damage-flash"></div>
+
+        <!-- Top Left: Brand, Location, Time & Player HP Bar -->
         <div class="hud-top-left">
           <div class="hud-card brand-card">
             <div class="brand-dot"></div>
@@ -161,6 +164,15 @@
             <button type="button" class="time-btn" data-time="17.5" title="落日">🌇 落日</button>
             <button type="button" class="time-btn" data-time="21.5" title="夜色">🌙 夜色</button>
             <input id="time-slider" type="range" min="5" max="23" step="0.1" value="10.8" title="平滑调节时间" />
+          </div>
+
+          <!-- Player HP Bar -->
+          <div class="hud-card hp-bar-card">
+            <span class="hp-heart">❤️</span>
+            <div class="hp-track">
+              <div id="hud-hp-fill" class="hp-fill" style="width: 100%"></div>
+            </div>
+            <span id="hud-hp-text" class="hp-text">100 / 100</span>
           </div>
         </div>
 
@@ -187,9 +199,9 @@
           </div>
         </div>
 
-        <!-- Center Top: Landmark Arrival Toast -->
+        <!-- Center Top: Landmark / Combat / Status Toast -->
         <div id="landmark-toast" class="landmark-toast hidden">
-          <div class="toast-kicker">已抵达地标</div>
+          <div id="toast-kicker" class="toast-kicker">已抵达地标</div>
           <div id="toast-title" class="toast-title">图书馆</div>
           <div id="toast-desc" class="toast-desc">西区中轴线视觉焦点</div>
         </div>
@@ -215,6 +227,11 @@
             <span id="interact-text">打卡：图书馆</span>
           </div>
 
+          <div id="passenger-prompt" class="passenger-prompt hidden">
+            <span class="key-cap">R</span>
+            <span id="passenger-text">🚘 乘坐同学的劳斯莱斯</span>
+          </div>
+
           <div id="speedometer" class="speedometer hud-card hidden">
             <div class="speed-left">
               <span id="speed-icon" class="speed-icon">🚗</span>
@@ -235,6 +252,7 @@
           </div>
 
           <div class="emote-dock hud-card">
+            <button type="button" id="btn-attack" class="emote-btn attack-btn" title="普通攻击 / 相互击打 (J)">👊 普攻 <kbd>J</kbd></button>
             <button type="button" class="emote-btn" data-emote="wave" title="挥手打招呼 (1)">👋 挥手 <kbd>1</kbd></button>
             <button type="button" class="emote-btn" data-emote="cheer" title="欢呼庆祝 (2)">🎉 欢呼 <kbd>2</kbd></button>
             <button type="button" class="emote-btn" data-emote="sit" title="休息坐下 (3)">🪑 坐下 <kbd>3</kbd></button>
@@ -242,19 +260,15 @@
           </div>
 
           <div class="controls-legend">
-            <span><kbd>WASD</kbd> 移动</span>
-            <span><kbd>Shift</kbd> 疾跑</span>
-            <span><kbd>Space</kbd> 跳跃</span>
+            <span><kbd>WASD</kbd> 移动/驾驶</span>
+            <span><kbd>J</kbd> 普通攻击</span>
+            <span><kbd>R</kbd> 同乘载具</span>
             <span><kbd>E</kbd> 撸猫/互动</span>
-            <span><kbd>G</kbd> 喂小鱼干</span>
-            <span><kbd>K</kbd> 果壳猫谱</span>
+            <span><kbd>K</kbd> 猫谱</span>
             <span><kbd>T</kbd> 车库</span>
             <span><kbd>B</kbd> 上/下车</span>
-            <span><kbd>H</kbd> 鸣笛</span>
-            <span><kbd>L</kbd> 局域网联机</span>
-            <span><kbd>F</kbd> 航拍</span>
+            <span><kbd>L</kbd> 联机</span>
             <span><kbd>M</kbd> 传送</span>
-            <span>点击小猫也可直接撸猫</span>
           </div>
         </div>
 

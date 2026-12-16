@@ -164,6 +164,9 @@ wss.on('connection', (ws, req) => {
         vehicleId: msg.vehicleId || null,
         speed: 0,
         steer: 0,
+        hp: typeof msg.hp === 'number' ? msg.hp : 100,
+        ridingDriverId: msg.ridingDriverId || null,
+        seatIndex: Number(msg.seatIndex || 0),
       };
       broadcast({ type: wasJoined ? 'player_profile' : 'player_join', id, ...entry.state }, id);
     } else if (msg.type === 'move' && entry.state) {
@@ -174,6 +177,9 @@ wss.on('connection', (ws, req) => {
       entry.state.vehicleId = msg.vehicleId || null;
       entry.state.speed = Number(msg.speed || 0);
       entry.state.steer = Number(msg.steer || 0);
+      entry.state.hp = typeof msg.hp === 'number' ? msg.hp : (entry.state.hp ?? 100);
+      entry.state.ridingDriverId = msg.ridingDriverId || null;
+      entry.state.seatIndex = Number(msg.seatIndex || 0);
       broadcast(
         {
           type: 'player_move',
@@ -185,6 +191,9 @@ wss.on('connection', (ws, req) => {
           vehicleId: entry.state.vehicleId,
           speed: entry.state.speed,
           steer: entry.state.steer,
+          hp: entry.state.hp,
+          ridingDriverId: entry.state.ridingDriverId,
+          seatIndex: entry.state.seatIndex,
         },
         id
       );
@@ -203,6 +212,18 @@ wss.on('connection', (ws, req) => {
       broadcast({ type: 'emote', id, emote: msg.emote }, id);
     } else if (msg.type === 'horn' && entry.state) {
       broadcast({ type: 'horn', id, hornType: msg.hornType || 'car' }, id);
+    } else if (msg.type === 'hit' && entry.state && msg.targetId) {
+      broadcast({
+        type: 'hit',
+        hitId: msg.hitId || `h_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        attackerId: id,
+        attackerName: entry.state.profile?.name || '果壳同学',
+        targetId: String(msg.targetId),
+        damage: Math.max(1, Math.min(60, Math.round(Number(msg.damage) || 15))),
+        knockback: Array.isArray(msg.knockback) ? msg.knockback.slice(0, 3) : [0, 3, 0],
+        kind: msg.kind === 'vehicle' ? 'vehicle' : 'punch',
+        ts: Date.now(),
+      });
     }
   });
 

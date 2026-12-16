@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { animateAvatar } from '../avatar/AvatarAnimator.js';
+import { updateAvatarHpBar } from '../avatar/AvatarBuilder.js';
 import { getVehicleSpec } from '../vehicles/VehicleCatalog.js';
 import { buildVehicleMesh } from '../vehicles/VehicleBuilder.js';
 import { VehicleAudio } from '../vehicles/VehicleAudio.js';
@@ -40,6 +41,26 @@ export class PlayerController {
     this.vehicleLean = 0;
     this.vehicleAudio = new VehicleAudio();
 
+    // Combat, HP, Knockback, Vehicle Collisions & Multi-Passenger Co-Riding!
+    this.hp = 100;
+    this.maxHp = 100;
+    this.koTimer = 0;
+    this.invulnTimer = 0;
+    this.timeSinceDamage = 10;
+    this.attackCooldown = 0;
+    this.attackAnimTimer = 0;
+    this.knockbackVel = new THREE.Vector3();
+    this.cameraShake = 0;
+    this.wallCrashCooldown = 0;
+
+    this.ridingDriverId = null;
+    this.ridingSeatIndex = 0;
+    this.ridingSpec = null;
+
+    this.onDamageTaken = null;
+    this.onRespawn = null;
+    this.onVehicleWallCrash = null;
+
     this.droneMode = false;
     this.dronePos = new THREE.Vector3(-24, 24, 95);
 
@@ -60,11 +81,26 @@ export class PlayerController {
     this.avatar = avatarMesh;
     this.avatar.position.copy(this.position);
     this.avatar.rotation.y = this.facingYaw;
+    updateAvatarHpBar(this.avatar, this.hp, this.maxHp);
     this._syncAvatarToVehicle();
   }
 
   _syncAvatarToVehicle() {
     if (!this.avatar) return;
+    if (this.ridingDriverId && this.ridingSpec) {
+      const seats = this.ridingSpec.passengerSeats || [[0.36, 0.2, 0]];
+      const [sx, sy, sz] = seats[this.ridingSeatIndex % seats.length];
+      const cosY = Math.cos(this.facingYaw);
+      const sinY = Math.sin(this.facingYaw);
+      this.avatar.scale.setScalar(this.ridingSpec.seatScale || 0.9);
+      this.avatar.position.set(
+        this.position.x + sx * cosY + sz * sinY,
+        this.position.y + sy,
+        this.position.z - sx * sinY + sz * cosY
+      );
+      this.avatar.rotation.y = this.facingYaw;
+      return;
+    }
     if (this.activeVehicleId && this.vehicleSpec) {
       const [sx, sy, sz] = this.vehicleSpec.seatPos;
       const cosY = Math.cos(this.facingYaw);
@@ -83,7 +119,104 @@ export class PlayerController {
     }
   }
 
+  boardPassenger(driverId, vehicleId, seatIndex = 0) {
+    if (this.activeVehicleId) this.dismountVehicle();
+    const spec = getVehicleSpec(vehicleId);
+    this.ridingDriverId = driverId;
+    this.ridingSeatIndex = seatIndex;
+    this.ridingSpec = spec;
+    this.activeEmote = null;
+    this.droneMode = false;
+    this.camDist = Math.max(this.camDist, spec.camDist);
+    return spec;
+  }
+
+  leavePassenger() {
+    if (!this.ridingDriverId) return false;
+    // Hop out cleanly 2.4m to the right side of the vehicle
+    const rightX = -Math.cos(this.facingYaw) * 2.4;
+    const rightZ = Math.sin(this.facingYaw) * 2.4;
+    const res = this.physics.resolveHorizontal(this.position.x + rightX, this.position.z + rightZ, this.position.y, 0.55);
+    this.position.x = res.x;
+    this.position.z = res.z;
+    this.ridingDriverId = null;
+    this.ridingSeatIndex = 0;
+    this.ridingSpec = null;
+    this.camDist = Math.min(this.camDist, 7.2);
+    if (this.avatar) {
+      this.avatar.scale.setScalar(1.0);
+      this.avatar.position.copy(this.position);
+    }
+    return true;
+  }
+
+  syncWithDriver(driverPos, driverYaw, driverVehicleId) {
+    if (!this.ridingDriverId) return;
+    if (!driverVehicleId) {
+      this.leavePassenger();
+      return;
+    }
+    this.ridingSpec = getVehicleSpec(driverVehicleId);
+    this.position.copy(driverPos);
+    this.facingYaw = driverYaw;
+    this.velocityY = 0;
+    this.grounded = true;
+    this._syncAvatarToVehicle();
+  }
+
+  performAttack() {
+    if (this.koTimer > 0 || this.attackCooldown > 0) return false;
+    if (this.activeVehicleId || this.ridingDriverId) return false;
+    this.attackCooldown = 0.42;
+    this.attackAnimTimer = 0.36;
+    this.activeEmote = null;
+    return true;
+  }
+
+  takeDamage(amount, knockback = null, attackerName = '', kind = 'punch') {
+    if (this.koTimer > 0 || this.invulnTimer > 0) return false;
+    const dmg = Math.max(1, Math.round(amount));
+    this.hp = Math.max(0, this.hp - dmg);
+    this.timeSinceDamage = 0;
+    this.cameraShake = Math.min(0.65, this.cameraShake + (kind === 'vehicle' ? 0.55 : 0.28));
+    updateAvatarHpBar(this.avatar, this.hp, this.maxHp);
+
+    // Dismount 2-wheeler or passenger if hit hard by a vehicle!
+    if (kind === 'vehicle' && this.activeVehicleId && ['bike', 'ebike', 'moto'].includes(this.activeVehicleId)) {
+      this.dismountVehicle();
+    }
+    if (kind === 'vehicle' && this.ridingDriverId && this.hp <= 0) {
+      this.leavePassenger();
+    }
+
+    if (knockback && !this.ridingDriverId) {
+      if (this.activeVehicleId) {
+        // Vehicle absorbs part of the knockback as elastic bump
+        this.knockbackVel.set(knockback[0] * 0.45, 0, knockback[2] * 0.45);
+      } else {
+        this.knockbackVel.set(knockback[0], 0, knockback[2]);
+        if (knockback[1] > 0.5) {
+          this.velocityY = Math.max(this.velocityY, knockback[1]);
+          this.grounded = false;
+        }
+      }
+    }
+
+    const ko = this.hp <= 0;
+    if (ko) {
+      if (this.activeVehicleId) this.dismountVehicle();
+      if (this.ridingDriverId) this.leavePassenger();
+      this.koTimer = 3.0;
+      this.activeEmote = null;
+    }
+
+    this.onDamageTaken?.({ damage: dmg, hp: this.hp, maxHp: this.maxHp, attackerName, kind, ko });
+    return true;
+  }
+
   mountVehicle(vehicleId) {
+    if (this.ridingDriverId) this.leavePassenger();
+    if (this.koTimer > 0) return null;
     const spec = getVehicleSpec(vehicleId);
     if (this.vehicleMesh && this.scene) {
       this.scene.remove(this.vehicleMesh);
@@ -181,6 +314,10 @@ export class PlayerController {
   }
 
   toggleBike() {
+    if (this.ridingDriverId) {
+      this.leavePassenger();
+      return null;
+    }
     if (this.activeVehicleId) {
       this.dismountVehicle();
       return null;
@@ -306,9 +443,75 @@ export class PlayerController {
       return;
     }
 
+    // ---- TIMERS: COOLDOWNS, REGEN, KO RESPAWN & KNOCKBACK ----
+    if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+    if (this.attackAnimTimer > 0) this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
+    if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.wallCrashCooldown > 0) this.wallCrashCooldown = Math.max(0, this.wallCrashCooldown - dt);
+    if (this.cameraShake > 0) this.cameraShake = Math.max(0, this.cameraShake - dt * 1.8);
+    this.timeSinceDamage += dt;
+
+    // Gentle out-of-combat HP regeneration (+5 HP/sec after 5s)
+    if (this.koTimer <= 0 && this.hp < this.maxHp && this.timeSinceDamage > 5.0) {
+      this.hp = Math.min(this.maxHp, this.hp + dt * 5.0);
+      updateAvatarHpBar(this.avatar, this.hp, this.maxHp);
+    }
+
+    // KO Respawn countdown
+    if (this.koTimer > 0) {
+      this.koTimer -= dt;
+      if (this.koTimer <= 0) {
+        this.hp = this.maxHp;
+        this.invulnTimer = 2.0;
+        this.knockbackVel.set(0, 0, 0);
+        updateAvatarHpBar(this.avatar, this.hp, this.maxHp);
+        this.teleport([-14, 0, 59], [-40, 3, 59]);
+        this.onRespawn?.();
+      }
+    }
+
+    // Apply decaying knockback velocity
+    if (this.knockbackVel.lengthSq() > 0.04 && !this.ridingDriverId) {
+      const kx = this.position.x + this.knockbackVel.x * dt;
+      const kz = this.position.z + this.knockbackVel.z * dt;
+      const kres = this.physics.resolveHorizontal(kx, kz, this.position.y, this.vehicleSpec ? this.vehicleSpec.radius : 0.52);
+      this.position.x = kres.x;
+      this.position.z = kres.z;
+      this.knockbackVel.multiplyScalar(Math.max(0, 1 - dt * 6.5));
+    }
+
+    // ---- PASSENGER CO-RIDING MODE ----
+    if (this.ridingDriverId && this.ridingSpec) {
+      this.currentAnim = this.ridingSpec.riderPose === 'drive' ? 'drive' : 'sit';
+      if (!this.dragging) {
+        let diff = this.facingYaw - this.camYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.camYaw += diff * Math.min(1, dt * 3.5);
+      }
+      this._syncAvatarToVehicle();
+      animateAvatar(this.avatar, this.currentAnim, dt, elapsed);
+      // Camera follows the driver's vehicle smoothly
+      const pivot = new THREE.Vector3(this.position.x, this.position.y + 1.45, this.position.z);
+      const dist = Math.max(this.camDist, this.ridingSpec.camDist);
+      const desired = new THREE.Vector3(
+        pivot.x - Math.sin(this.camYaw) * Math.cos(this.camPitch) * dist,
+        pivot.y + Math.sin(this.camPitch) * dist,
+        pivot.z - Math.cos(this.camYaw) * Math.cos(this.camPitch) * dist
+      );
+      const camGround = this.physics.getGroundHeight(desired.x, desired.z, desired.y) + 0.65;
+      if (desired.y < camGround) desired.y = camGround;
+      this.camera.position.lerp(desired, Math.min(1, dt * 14));
+      this.camera.lookAt(pivot);
+      return;
+    }
+
     // ---- VEHICLE DRIVING OR ON-FOOT CHARACTER MOVEMENT ----
     let isMoving = false;
-    if (this.activeVehicleId && this.vehicleSpec) {
+    if (this.koTimer > 0) {
+      // Immobilized while KO
+      isMoving = false;
+    } else if (this.activeVehicleId && this.vehicleSpec) {
       const spec = this.vehicleSpec;
       const topSpeed = sprint ? spec.boostSpeed : spec.maxSpeed;
       const steerInput = (this.keys.KeyA || this.keys.ArrowLeft ? 1 : 0) - (this.keys.KeyD || this.keys.ArrowRight ? 1 : 0);
@@ -345,9 +548,18 @@ export class PlayerController {
         const nextX = this.position.x + Math.sin(this.facingYaw) * this.vehicleSpeed * dt;
         const nextZ = this.position.z + Math.cos(this.facingYaw) * this.vehicleSpeed * dt;
         const resolved = this.physics.resolveHorizontal(nextX, nextZ, this.position.y, spec.radius);
-        // Gentle speed damp if bumping a wall
+        // Elastic wall crash bounce + sparks + optional high-speed crash damage!
         if (Math.hypot(resolved.x - nextX, resolved.z - nextZ) > 0.05) {
-          this.vehicleSpeed *= 0.45;
+          const impactSpd = Math.abs(this.vehicleSpeed);
+          if (impactSpd > 8.5 && this.wallCrashCooldown <= 0) {
+            this.wallCrashCooldown = 0.65;
+            this.cameraShake = Math.min(0.6, impactSpd * 0.015);
+            this.onVehicleWallCrash?.(impactSpd, this.position.clone());
+            if (impactSpd > 26) {
+              this.takeDamage(Math.min(18, Math.round((impactSpd - 20) * 0.4)), null, '建筑物碰撞', 'crash');
+            }
+          }
+          this.vehicleSpeed = -this.vehicleSpeed * 0.28;
         }
         this.position.x = resolved.x;
         this.position.z = resolved.z;
@@ -429,7 +641,11 @@ export class PlayerController {
     }
 
     // Animation state selection
-    if (this.activeEmote) {
+    if (this.koTimer > 0) {
+      this.currentAnim = 'ko';
+    } else if (this.attackAnimTimer > 0) {
+      this.currentAnim = 'attack';
+    } else if (this.activeEmote) {
       this.emoteTimer -= dt;
       if (this.emoteTimer <= 0) this.activeEmote = null;
       this.currentAnim = this.activeEmote || 'idle';
@@ -481,6 +697,10 @@ export class PlayerController {
       }
 
       this.camera.position.lerp(desired, Math.min(1, dt * 14));
+      if (this.cameraShake > 0.01) {
+        this.camera.position.x += (Math.random() - 0.5) * this.cameraShake;
+        this.camera.position.y += (Math.random() - 0.5) * this.cameraShake * 0.7;
+      }
       this.camera.lookAt(pivot);
     }
   }

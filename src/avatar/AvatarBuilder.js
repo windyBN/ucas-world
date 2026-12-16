@@ -541,6 +541,12 @@ export function buildAvatar(profile, { showNameplate = true } = {}) {
     root.add(nameplate);
   }
 
+  let hpBar = null;
+  if (showNameplate) {
+    hpBar = createHpBarSprite(100, 100);
+    root.add(hpBar);
+  }
+
   root.userData = {
     rig,
     hips,
@@ -552,10 +558,61 @@ export function buildAvatar(profile, { showNameplate = true } = {}) {
     rightLeg,
     bike,
     nameplate,
+    hpBar,
+    hp: 100,
+    maxHp: 100,
     speechBubble: null,
     speechTimer: 0,
     profile,
   };
 
   return root;
+}
+
+function drawHpBarCanvas(ctx, w, h, hp, maxHp) {
+  const frac = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(15, 22, 34, 0.82)';
+  ctx.beginPath();
+  ctx.roundRect(4, 4, w - 8, h - 8, 12);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const col = frac > 0.55 ? '#4ade80' : frac > 0.25 ? '#facc15' : '#f87171';
+  const fillW = Math.max(0, (w - 16) * frac);
+  if (fillW > 2) {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.roundRect(8, 8, fillW, h - 16, 8);
+    ctx.fill();
+  }
+}
+
+export function createHpBarSprite(hp = 100, maxHp = 100) {
+  const c = document.createElement('canvas');
+  c.width = 220;
+  c.height = 30;
+  drawHpBarCanvas(c.getContext('2d'), c.width, c.height, hp, maxHp);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(1.18, 0.16, 1);
+  sp.position.set(0, 1.97, 0);
+  sp.userData = { canvas: c, tex, lastHp: hp };
+  return sp;
+}
+
+export function updateAvatarHpBar(avatar, hp, maxHp = 100) {
+  const u = avatar?.userData;
+  if (!u?.hpBar) return;
+  const rounded = Math.round(hp);
+  if (u.hpBar.userData.lastHp === rounded) return;
+  u.hpBar.userData.lastHp = rounded;
+  u.hp = rounded;
+  const { canvas, tex } = u.hpBar.userData;
+  drawHpBarCanvas(canvas.getContext('2d'), canvas.width, canvas.height, rounded, maxHp);
+  tex.needsUpdate = true;
 }

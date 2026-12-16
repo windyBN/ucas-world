@@ -13,7 +13,9 @@ import { PlayerController } from './gameplay/PlayerController.js';
 import { NpcManager } from './gameplay/NpcManager.js';
 import { CatManager } from './gameplay/CatManager.js';
 import { WildlifeManager } from './gameplay/WildlifeManager.js';
+import { CombatEffects } from './gameplay/CombatEffects.js';
 import { MultiplayerClient } from './gameplay/MultiplayerClient.js';
+import { getVehicleSpec } from './vehicles/VehicleCatalog.js';
 import { CharacterCreatorUI } from './ui/CharacterCreatorUI.js';
 import { HudUI } from './ui/HudUI.js';
 import { MinimapRenderer } from './ui/MinimapRenderer.js';
@@ -78,6 +80,7 @@ async function bootstrap() {
   const npcs = new NpcManager(scene, physics);
   const cats = new CatManager(scene, physics);
   const wildlife = new WildlifeManager(scene, physics);
+  const combatFx = new CombatEffects(scene);
   const controller = new PlayerController(camera, canvas, physics, scene);
   const minimap = new MinimapRenderer(document.getElementById('minimap-canvas'));
 
@@ -86,13 +89,51 @@ async function bootstrap() {
   let playerAvatar = null;
   let currentInteractTarget = null;
   let nearbyCat = null;
+  let nearbyBoardableDriver = null;
+  const collisionCooldowns = new Map(); // remoteId -> timestamp ms
 
   const mp = new MultiplayerClient(scene, {
     onOnlineCount: (n) => hud.setOnlineCount(n),
     onRosterChange: () => hud.renderLanModal(),
     onSystemMessage: (msg) => hud.addSystemMessage(msg),
     onChatMessage: (msg) => hud.addChatMessage(msg),
+    onHitReceived: (hit) => {
+      const applied = controller.takeDamage(hit.damage, hit.knockback, hit.attackerName, hit.kind);
+      if (applied) {
+        if (hit.kind === 'vehicle') combatFx.playCrashSound(1.1);
+        else combatFx.playPunchSound();
+        combatFx.spawnImpactBurst(controller.position, hit.kind === 'vehicle' ? '#ff9f43' : '#ff5a5f', 12);
+        combatFx.spawnDamagePopup(controller.position, `-${hit.damage}${hit.kind === 'vehicle' ? ' 💥' : ''}`, '#ff5a5f');
+        hud.flashDamage();
+      }
+    },
+    onRemoteHitVisual: (hit, victim) => {
+      combatFx.spawnImpactBurst(victim.currentPos, hit.kind === 'vehicle' ? '#ff9f43' : '#ffd166', 10);
+      combatFx.spawnDamagePopup(victim.currentPos, `-${hit.damage}`, '#ffd166');
+    },
   });
+
+  controller.onDamageTaken = ({ damage, hp, maxHp, attackerName, kind, ko }) => {
+    hud.updateHp(hp, maxHp);
+    hud.flashDamage();
+    if (ko) {
+      hud.showToast('💫 你被击倒了！', `遭到 ${attackerName || '碰撞'} 致命一击，3 秒后将在西区正门满血复活...`);
+    } else {
+      const label = kind === 'vehicle' ? '载具撞击' : kind === 'crash' ? '高速撞墙' : '普通攻击';
+      hud.showToast(`💥 受到 ${attackerName || '意外'} ${label} (-${damage} HP)`, `当前生命值 ${Math.round(hp)} / ${maxHp}`);
+    }
+  };
+  controller.onRespawn = () => {
+    hud.updateHp(controller.hp, controller.maxHp);
+    hud.showToast('✨ 满血复活！', '已回到西区正门广场，继续畅游雁栖湖吧~');
+  };
+  controller.onVehicleWallCrash = (spd, pos) => {
+    combatFx.playCrashSound(Math.min(1.4, spd / 18));
+    combatFx.spawnImpactBurst(pos, '#ffbe3d', 12);
+    if (spd > 26) {
+      combatFx.spawnDamagePopup(pos, `💥 碰撞!`, '#ff9f43');
+    }
+  };
 
   const spawnPlayer = (profile, spawnLandmarkId = 'west-gate', keepPos = false) => {
     playerProfile = profile;
@@ -208,6 +249,19 @@ async function bootstrap() {
       controller.triggerEmote(emote);
       mp.sendEmote(emote);
     },
+    onAttack: () => handleBasicAttack(),
+    onTogglePassenger: () => handleTogglePassenger(),
+    onBoardPlayerVehicle: (driverId) => {
+      const drv = mp.getRemoteById(driverId);
+      if (!drv || !drv.vehicleId) {
+        hud.showToast('🚘 无法同乘', '对方当前未驾驶载具');
+        return;
+      }
+      const seatIdx = mp.getFreeSeatIndexForDriver(driverId);
+      const spec = controller.boardPassenger(driverId, drv.vehicleId, seatIdx);
+      controller.syncWithDriver(drv.currentPos, drv.currentYaw, drv.vehicleId);
+      hud.showToast(`🚘 已上车同乘：${drv.profile?.name || '同学'} 的 ${spec.name}`, '按 R 或 B 可随时下车！');
+    },
     onSendChat: (text) => {
       mp.sendChat(text);
       if (playerAvatar) mp.showBubbleOnAvatar(playerAvatar, text);
@@ -269,6 +323,74 @@ async function bootstrap() {
       isTreat ? `🐟 投喂了 ${cat.name} 小鱼干！` : `🐾 正在撸 ${cat.name}（${cat.breed}）`,
       `${res.line} · 好感度 ${'♥'.repeat(cat.affection)}${'♡'.repeat(5 - cat.affection)}`
     );
+  }
+
+  function handleBasicAttack() {
+    if (controller.activeVehicleId || controller.ridingDriverId) {
+      hud.showToast('👊 请先下车再发动普攻', '按 B 下车步行即可出拳，或在车上按 H 鸣笛 / 加速碰撞！');
+      return;
+    }
+    if (!controller.performAttack()) return;
+    combatFx.playPunchSound();
+
+    const fwdX = Math.sin(controller.facingYaw);
+    const fwdZ = Math.cos(controller.facingYaw);
+    const hitPoint = new THREE.Vector3(
+      controller.position.x + fwdX * 1.35,
+      controller.position.y,
+      controller.position.z + fwdZ * 1.35
+    );
+    combatFx.spawnImpactBurst(hitPoint, '#ffe082', 6);
+
+    // 1. Check PvP hits against all online remote players within 3.3m!
+    let hitAny = false;
+    for (const r of mp.remotes.values()) {
+      if (r.ridingDriverId && r.ridingDriverId === mp.myId) continue;
+      const dx = r.currentPos.x - controller.position.x;
+      const dz = r.currentPos.z - controller.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 3.3) {
+        const nx = dist > 0.01 ? dx / dist : fwdX;
+        const nz = dist > 0.01 ? dz / dist : fwdZ;
+        const dmg = 16;
+        mp.sendHit(r.id, dmg, [nx * 8.5, 4.2, nz * 8.5], 'punch');
+        combatFx.spawnImpactBurst(r.currentPos, '#ff6b6b', 12);
+        combatFx.spawnDamagePopup(r.currentPos, `-${dmg}`, '#ff6b6b');
+        hud.showToast(`👊 命中 ${r.profile?.name || '同学'}！`, `造成 ${dmg} 点普通攻击伤害并击退对方！`);
+        hitAny = true;
+      }
+    }
+
+    // 2. Playful local feedback against nearby NPCs or wild boars!
+    if (!hitAny) {
+      const nearNpc = npcs.getNearestNpc(controller.position, 3.0);
+      if (nearNpc) {
+        combatFx.spawnImpactBurst(nearNpc.avatar.position, '#ffd166', 8);
+        combatFx.spawnDamagePopup(nearNpc.avatar.position, '-15', '#ffd166');
+        mp.showBubbleOnAvatar(nearNpc.avatar, '哎呀！同学手下留情呀~');
+      } else {
+        const nearWild = wildlife.getNearestWildlife(controller.position, 3.6);
+        if (nearWild) {
+          combatFx.spawnImpactBurst(nearWild.position, '#ffd166', 8);
+          combatFx.spawnDamagePopup(nearWild.position, '惊走!', '#ffd166');
+          wildlife.observeAnimal(nearWild);
+        }
+      }
+    }
+  }
+
+  function handleTogglePassenger() {
+    if (controller.ridingDriverId) {
+      controller.leavePassenger();
+      hud.showToast('🚶 已下车', '已安全离开同车载具');
+      return;
+    }
+    if (!nearbyBoardableDriver) return;
+    const drv = nearbyBoardableDriver;
+    const seatIdx = mp.getFreeSeatIndexForDriver(drv.id);
+    const spec = controller.boardPassenger(drv.id, drv.vehicleId, seatIdx);
+    controller.syncWithDriver(drv.currentPos, drv.currentYaw, drv.vehicleId);
+    hud.showToast(`🚘 已上车同乘：${drv.profile?.name || '同学'} 的 ${spec.name}`, '按 R 或 B 可随时下车！');
   }
 
   function handleInteract() {
@@ -357,6 +479,10 @@ async function bootstrap() {
       hud.toggleGarageModal();
     } else if (e.code === 'KeyL') {
       hud.toggleLanModal();
+    } else if (e.code === 'KeyJ') {
+      handleBasicAttack();
+    } else if (e.code === 'KeyR') {
+      handleTogglePassenger();
     } else if (e.code === 'KeyH') {
       hud.handlers.onHonkHorn();
     } else if (e.code === 'Digit1') {
@@ -425,11 +551,72 @@ async function bootstrap() {
       sky.update(dt, new THREE.Vector3(-20, 0, 20));
       creator.update();
     } else if (inWorld) {
+      // Sync passenger transform with live driver BEFORE controller.update!
+      if (controller.ridingDriverId) {
+        const drv = mp.getRemoteById(controller.ridingDriverId);
+        if (!drv || !drv.vehicleId) {
+          controller.leavePassenger();
+          hud.showToast('🚶 司机已下车或离开', '你已安全返回地面步行');
+        } else {
+          controller.syncWithDriver(drv.currentPos, drv.currentYaw, drv.vehicleId);
+        }
+      }
+
       controller.update(dt, elapsed);
       npcs.update(dt, elapsed, controller.position);
       cats.update(dt, elapsed, controller.position);
       wildlife.update(dt, elapsed, controller.position);
-      mp.update(dt, elapsed);
+      combatFx.update(dt);
+      mp.update(dt, elapsed, {
+        pos: controller.position,
+        yaw: controller.facingYaw,
+        vehicleId: controller.activeVehicleId,
+      });
+
+      // Live Vehicle-to-Player & Vehicle-to-Vehicle Collision Physics!
+      if (controller.activeVehicleId && controller.vehicleSpec && Math.abs(controller.vehicleSpeed) > 4.2) {
+        const nowMs = performance.now();
+        const myR = controller.vehicleSpec.radius || 1.2;
+        const absSpd = Math.abs(controller.vehicleSpeed);
+        for (const r of mp.remotes.values()) {
+          if (r.ridingDriverId === mp.myId) continue; // Never collide with our own passengers!
+          const prevCd = collisionCooldowns.get(r.id) || 0;
+          if (nowMs - prevCd < 1100) continue;
+
+          const otherR = r.vehicleId ? (getVehicleSpec(r.vehicleId).radius || 1.2) : 0.65;
+          const dx = r.currentPos.x - controller.position.x;
+          const dz = r.currentPos.z - controller.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < myR + otherR + 0.35) {
+            collisionCooldowns.set(r.id, nowMs);
+            const nx = dist > 0.05 ? dx / dist : Math.sin(controller.facingYaw);
+            const nz = dist > 0.05 ? dz / dist : Math.cos(controller.facingYaw);
+
+            if (r.vehicleId) {
+              // Vehicle-to-Vehicle Supercar Bumper Crash!
+              const dmg = Math.min(28, Math.max(8, Math.round(absSpd * 0.65)));
+              mp.sendHit(r.id, dmg, [nx * 11, 2.5, nz * 11], 'vehicle');
+              controller.vehicleSpeed = -controller.vehicleSpeed * 0.35;
+              controller.knockbackVel.set(-nx * 5.5, 0, -nz * 5.5);
+              controller.cameraShake = 0.5;
+              combatFx.playCrashSound(1.25);
+              combatFx.spawnImpactBurst(r.currentPos, '#ffbe3d', 16);
+              combatFx.spawnDamagePopup(r.currentPos, `-${dmg} 💥`, '#ff9f43');
+              hud.showToast(`💥 与 ${r.profile?.name || '同学'} 发生载具碰撞！`, `双方弹开，对方承受 ${dmg} 点撞击伤害`);
+            } else {
+              // Vehicle Hitting On-Foot Player!
+              const dmg = Math.min(42, Math.max(14, Math.round(absSpd * 1.15)));
+              mp.sendHit(r.id, dmg, [nx * 14, 7.6, nz * 14], 'vehicle');
+              controller.vehicleSpeed *= 0.72;
+              controller.cameraShake = 0.32;
+              combatFx.playCrashSound(1.1);
+              combatFx.spawnImpactBurst(r.currentPos, '#ff5a5f', 14);
+              combatFx.spawnDamagePopup(r.currentPos, `-${dmg} 💥`, '#ff5a5f');
+              hud.showToast(`🚗 撞飞了 ${r.profile?.name || '同学'}！`, `造成 ${dmg} 点载具碰撞伤害（校园行车请注意安全~）`);
+            }
+          }
+        }
+      }
 
       const focusPos = controller.droneMode ? controller.dronePos : controller.position;
       sky.update(dt, focusPos);
@@ -441,8 +628,30 @@ async function bootstrap() {
         controller.onBike,
         controller.activeVehicleId,
         controller.vehicleSpeed,
-        controller.vehicleSteer
+        controller.vehicleSteer,
+        controller.hp,
+        controller.ridingDriverId,
+        controller.ridingSeatIndex
       );
+      hud.updateHp(controller.hp, controller.maxHp);
+
+      // Update Co-Riding Passenger Prompt!
+      if (controller.ridingDriverId && controller.ridingSpec) {
+        const drv = mp.getRemoteById(controller.ridingDriverId);
+        hud.setPassengerPrompt(`🚘 正在同乘 ${drv?.profile?.name || '同学'} 的 ${controller.ridingSpec.name}（按 R 下车）`, true);
+        nearbyBoardableDriver = null;
+      } else if (!controller.activeVehicleId && !controller.droneMode) {
+        nearbyBoardableDriver = mp.getNearestBoardableDriver(controller.position, 6.2);
+        if (nearbyBoardableDriver) {
+          const vSpec = getVehicleSpec(nearbyBoardableDriver.vehicleId);
+          hud.setPassengerPrompt(`🚘 乘坐 ${nearbyBoardableDriver.profile?.name || '同学'} 的 ${vSpec.name}`, false);
+        } else {
+          hud.setPassengerPrompt(null);
+        }
+      } else {
+        nearbyBoardableDriver = null;
+        hud.setPassengerPrompt(null);
+      }
 
       // Update nearest landmark zone + interaction prompt
       let nearestLm = null;

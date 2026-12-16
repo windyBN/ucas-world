@@ -163,6 +163,9 @@ export async function POST(request) {
       vehicleId: body.vehicleId !== undefined ? (body.vehicleId || null) : (prevPlayer?.vehicleId || null),
       speed: typeof body.speed === 'number' ? body.speed : (prevPlayer?.speed || 0),
       steer: typeof body.steer === 'number' ? body.steer : (prevPlayer?.steer || 0),
+      hp: typeof body.hp === 'number' ? body.hp : (prevPlayer?.hp ?? 100),
+      ridingDriverId: body.ridingDriverId !== undefined ? (body.ridingDriverId || null) : (prevPlayer?.ridingDriverId || null),
+      seatIndex: typeof body.seatIndex === 'number' ? body.seatIndex : (prevPlayer?.seatIndex || 0),
       emote: body.emote || prevPlayer?.emote || null,
       emoteTs: body.emote ? now : (prevPlayer?.emoteTs || 0),
       hornTs: body.horn ? now : (prevPlayer?.hornTs || 0),
@@ -199,6 +202,26 @@ export async function POST(request) {
       }
     }
 
+    // Handle PvP punch / vehicle collision hit event broadcast!
+    let hitData = (await cacheGet('hits')) || { seq: 0, events: [] };
+    if (body.hitEvent && body.hitEvent.targetId) {
+      const nextHitSeq = (hitData.seq || 0) + 1;
+      const ev = {
+        seq: nextHitSeq,
+        hitId: String(body.hitEvent.hitId || `ch_${nextHitSeq}_${now}`),
+        attackerId: id,
+        attackerName: nextPlayer.profile?.name || '果壳同学',
+        targetId: String(body.hitEvent.targetId),
+        damage: Math.max(1, Math.min(60, Math.round(Number(body.hitEvent.damage) || 15))),
+        knockback: Array.isArray(body.hitEvent.knockback) ? body.hitEvent.knockback.slice(0, 3) : [0, 3, 0],
+        kind: body.hitEvent.kind === 'vehicle' ? 'vehicle' : 'punch',
+        ts: now,
+      };
+      const events = [...(hitData.events || []), ev].slice(-40);
+      hitData = { seq: nextHitSeq, events };
+      await cacheSet('hits', hitData, 180);
+    }
+
     // Read all active players in this shared world!
     const { players } = await readActivePlayers(now);
     const hasSelf = players.some((p) => p.id === id);
@@ -206,6 +229,8 @@ export async function POST(request) {
 
     const sinceChatSeq = Number(body.sinceChatSeq || 0);
     const newMessages = (chatData.messages || []).filter((m) => m.seq > sinceChatSeq);
+    const sinceHitSeq = Number(body.sinceHitSeq || 0);
+    const newHits = (hitData.events || []).filter((h) => h.seq > sinceHitSeq && now - h.ts < 8000);
 
     return jsonResponse({
       ok: true,
@@ -214,6 +239,8 @@ export async function POST(request) {
       players: players.filter((p) => p.id !== id),
       chatSeq: chatData.seq || 0,
       messages: newMessages,
+      hitSeq: hitData.seq || 0,
+      hits: newHits,
     });
   } catch (err) {
     outcome = 'error';

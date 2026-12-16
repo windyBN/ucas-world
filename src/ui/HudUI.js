@@ -14,12 +14,19 @@ export class HudUI {
     this.modeEl = document.getElementById('minimap-mode');
 
     this.toastEl = document.getElementById('landmark-toast');
+    this.toastKicker = document.getElementById('toast-kicker');
     this.toastTitle = document.getElementById('toast-title');
     this.toastDesc = document.getElementById('toast-desc');
     this.toastTimer = null;
 
     this.interactEl = document.getElementById('interact-prompt');
     this.interactText = document.getElementById('interact-text');
+    this.passengerEl = document.getElementById('passenger-prompt');
+    this.passengerText = document.getElementById('passenger-text');
+    this.hpFillEl = document.getElementById('hud-hp-fill');
+    this.hpTextEl = document.getElementById('hud-hp-text');
+    this.damageFlashEl = document.getElementById('damage-flash');
+    this.damageFlashTimer = null;
 
     this.catBarEl = document.getElementById('cat-action-bar');
     this.catPetLabel = document.getElementById('cat-pet-label');
@@ -130,13 +137,15 @@ export class HudUI {
     document.getElementById('btn-drone').addEventListener('click', () => this.handlers.onToggleDrone?.());
     document.getElementById('btn-photo').addEventListener('click', () => this.handlers.onTakePhoto?.());
 
-    // Emotes
-    document.querySelectorAll('.emote-btn').forEach((btn) => {
+    // Emotes & Basic Attack
+    document.getElementById('btn-attack').addEventListener('click', () => this.handlers.onAttack?.());
+    document.querySelectorAll('.emote-btn[data-emote]').forEach((btn) => {
       btn.addEventListener('click', () => this.handlers.onEmote?.(btn.dataset.emote));
     });
 
-    // Interact click
+    // Interact & Co-Riding Passenger click
     this.interactEl.addEventListener('click', () => this.handlers.onInteract?.());
+    this.passengerEl.addEventListener('click', () => this.handlers.onTogglePassenger?.());
     this.npcDialogEl.addEventListener('click', () => this.hideNpcDialog());
 
     // Chat form
@@ -494,17 +503,28 @@ export class HudUI {
       for (const p of state.remotes) {
         const row = document.createElement('div');
         row.className = 'lan-player-row';
+        const canRide = Boolean(p.vehicleId);
         row.innerHTML = `
           <div>
             <div class="lan-p-name">${this._esc(p.name)}</div>
             <div class="lan-p-meta">${this._esc(p.institute || '中国科学院大学')} · ${fmtVeh(p.vehicleId)} · X:${Math.round(p.pos[0])} Z:${Math.round(p.pos[2])}</div>
           </div>
-          <button type="button" class="lan-tp-btn">📍 传送到TA身边</button>
+          <div style="display:flex;gap:6px;">
+            ${canRide ? '<button type="button" class="lan-ride-btn">🚘 上车同乘</button>' : ''}
+            <button type="button" class="lan-tp-btn">📍 传送到TA身边</button>
+          </div>
         `;
         row.querySelector('.lan-tp-btn').addEventListener('click', () => {
           this.closeModals();
           this.handlers.onTeleportToPlayer?.(p.id);
         });
+        const rideBtn = row.querySelector('.lan-ride-btn');
+        if (rideBtn) {
+          rideBtn.addEventListener('click', () => {
+            this.closeModals();
+            this.handlers.onBoardPlayerVehicle?.(p.id);
+          });
+        }
         rosterEl.appendChild(row);
       }
     }
@@ -562,11 +582,12 @@ export class HudUI {
     this.zoneEl.textContent = landmark.name;
     if (landmark.id !== this.lastZoneId) {
       this.lastZoneId = landmark.id;
-      this.showToast(landmark.name, landmark.desc);
+      this.showToast(landmark.name, landmark.desc, '已抵达地标');
     }
   }
 
-  showToast(title, desc) {
+  showToast(title, desc, kicker = '果壳校园动态') {
+    if (this.toastKicker) this.toastKicker.textContent = kicker;
     this.toastTitle.textContent = title;
     this.toastDesc.textContent = desc;
     this.toastEl.classList.remove('hidden');
@@ -574,6 +595,39 @@ export class HudUI {
     this.toastTimer = setTimeout(() => {
       this.toastEl.classList.add('hidden');
     }, 3600);
+  }
+
+  updateHp(hp, maxHp = 100) {
+    const pct = Math.max(0, Math.min(100, Math.round((hp / Math.max(1, maxHp)) * 100)));
+    if (this.hpFillEl) {
+      this.hpFillEl.style.width = `${pct}%`;
+      this.hpFillEl.classList.toggle('mid', pct <= 55 && pct > 25);
+      this.hpFillEl.classList.toggle('low', pct <= 25);
+    }
+    if (this.hpTextEl) {
+      this.hpTextEl.textContent = `${Math.round(hp)} / ${maxHp}`;
+    }
+  }
+
+  flashDamage() {
+    if (!this.damageFlashEl) return;
+    this.damageFlashEl.classList.add('show');
+    clearTimeout(this.damageFlashTimer);
+    this.damageFlashTimer = setTimeout(() => {
+      this.damageFlashEl.classList.remove('show');
+    }, 240);
+  }
+
+  setPassengerPrompt(text, isRiding = false) {
+    if (!this.passengerEl) return;
+    if (!text) {
+      this.passengerEl.classList.add('hidden');
+      this.passengerEl.classList.remove('riding');
+    } else {
+      this.passengerText.textContent = text;
+      this.passengerEl.classList.toggle('riding', isRiding);
+      this.passengerEl.classList.remove('hidden');
+    }
   }
 
   setInteractPrompt(label) {

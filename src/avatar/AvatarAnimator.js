@@ -187,6 +187,32 @@ export function animateAvatar(avatar, state, dt, time) {
     laX = -0.62;
     laZ = 0.16;
     leX = -0.55;
+  } else if (state === 'attack') {
+    // Crisp energetic punch combo swing with torso twist!
+    const swing = Math.sin(time * 22);
+    hipY = 0.85;
+    torsoX = 0.18;
+    torsoY = swing * 0.52;
+    raX = -1.65 - Math.max(0, swing) * 0.45;
+    raZ = -0.15;
+    reX = -0.15 - Math.max(0, -swing) * 1.1;
+    laX = -1.35 - Math.max(0, -swing) * 0.45;
+    laZ = 0.15;
+    leX = -0.15 - Math.max(0, swing) * 1.1;
+    llX = -0.25;
+    rlX = 0.25;
+    lkX = 0.25;
+    rkX = 0.25;
+  } else if (state === 'ko') {
+    // Knocked down flat on ground briefly before clinic respawn
+    hipY = 0.22;
+    torsoX = -1.35;
+    laX = -0.4;
+    raX = -0.4;
+    laZ = 0.75;
+    raZ = -0.75;
+    llX = 0.1;
+    rlX = -0.1;
   } else if (state === 'dance') {
     const t = time * 6.5;
     hipY = 0.86 + Math.abs(Math.sin(t)) * 0.09;
