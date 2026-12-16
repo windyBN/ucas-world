@@ -165,6 +165,7 @@ async function bootstrap() {
     },
     getLanState: () => ({
       connected: mp.connected,
+      staticCloudMode: mp.staticCloudMode,
       latencyMs: mp.latencyMs,
       self: {
         name: playerProfile.name,

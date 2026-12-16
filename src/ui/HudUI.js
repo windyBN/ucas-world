@@ -390,7 +390,8 @@ export class HudUI {
       this.renderLanModal();
       try {
         const res = await fetch('/api/lan-info', { cache: 'no-store' });
-        if (res.ok) {
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('application/json')) {
           this.lanInfoCache = await res.json();
           this.renderLanModal();
         }
@@ -409,8 +410,14 @@ export class HudUI {
     dot.classList.toggle('offline', !state.connected);
     txt.textContent = state.connected
       ? `已接入校园网局域网联机服（${location.host}）`
-      : '正在尝试重连局域网服务器...';
-    ping.textContent = state.connected && state.latencyMs ? `延迟 ${state.latencyMs} ms` : '等待连接';
+      : state.staticCloudMode
+        ? `当前为云端静态在线版（${location.host}，全功能单人畅玩）`
+        : '正在尝试重连局域网服务器...';
+    ping.textContent = state.connected && state.latencyMs
+      ? `延迟 ${state.latencyMs} ms`
+      : state.staticCloudMode
+        ? '云端静态模式'
+        : '等待连接';
 
     // Render shareable LAN URLs
     const urlListEl = document.getElementById('lan-url-list');

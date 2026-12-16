@@ -19,6 +19,9 @@ export class MultiplayerClient {
     this.localVehicleId = null;
     this.reconnectTimer = null;
     this.pingTimer = null;
+    this.everConnected = false;
+    this.failCount = 0;
+    this.staticCloudMode = false;
   }
 
   connect(profile, initialPos, vehicleId = null) {
@@ -50,6 +53,9 @@ export class MultiplayerClient {
 
     this.ws.addEventListener('open', () => {
       this.connected = true;
+      this.everConnected = true;
+      this.failCount = 0;
+      this.staticCloudMode = false;
       clearTimeout(this.reconnectTimer);
       this._send({
         type: 'join',
@@ -131,12 +137,19 @@ export class MultiplayerClient {
       this.connected = false;
       this.latencyMs = null;
       clearInterval(this.pingTimer);
-      // Clear stale remote avatars until reconnect snapshot arrives
       for (const r of this.remotes.values()) {
         this.scene.remove(r.avatar);
         if (r.vehicleMesh) this.scene.remove(r.vehicleMesh);
       }
       this.remotes.clear();
+      if (!this.everConnected) {
+        this.failCount += 1;
+        if (this.failCount >= 2) {
+          this.staticCloudMode = true;
+          this._emitStateChange();
+          return; // Stop retrying infinitely on static hosts like Vercel / GitHub Pages
+        }
+      }
       this._emitStateChange();
       this._scheduleReconnect();
     });
