@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>果壳大世界 · 中国科学院大学雁栖湖校区 3D Open World</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d47a1'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%23fff' stroke-width='3.5'/%3E%3Ctext x='32' y='38' text-anchor='middle' fill='%23fff' font-size='18' font-family='sans-serif' font-weight='700'%3EUCAS%3C/text%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Main 3D World Canvas -->
+      <canvas id="world-canvas"></canvas>
+
+      <!-- Loading Overlay -->
+      <div id="loading-screen" class="overlay-screen">
+        <div class="loading-card">
+          <div class="ucas-emblem">
+            <span class="emblem-ring"></span>
+            <span class="emblem-text">UCAS</span>
+          </div>
+          <h1>果壳大世界 · 雁栖湖校区</h1>
+          <p class="loading-subtitle">中国科学院大学 3D 开放校园 · 博学笃志 格物明德</p>
+          <div class="loading-bar-wrap">
+            <div id="loading-bar" class="loading-bar"></div>
+          </div>
+          <p id="loading-status" class="loading-status">正在构建燕山余脉与雁栖湖地貌...</p>
+        </div>
+      </div>
+
+      <!-- Character Creator Studio Overlay -->
+      <div id="creator-screen" class="creator-screen hidden">
+        <div class="creator-left">
+          <div class="creator-header">
+            <div class="brand-badge">UCAS · YANQIHU</div>
+            <h2>创建你的果壳人物</h2>
+            <p>自定义形象与学院身份，进入中国科学院大学雁栖湖校区 3D 大世界自由漫游、打卡、结伴交流</p>
+          </div>
+          <div class="creator-stage-wrap">
+            <canvas id="creator-canvas"></canvas>
+            <div class="stage-hint">左键拖拽旋转人物 · 滚轮缩放预览</div>
+            <div class="stage-pose-bar">
+              <button type="button" class="pose-btn active" data-pose="idle">站姿</button>
+              <button type="button" class="pose-btn" data-pose="walk">漫步</button>
+              <button type="button" class="pose-btn" data-pose="wave">挥手</button>
+              <button type="button" class="pose-btn" data-pose="cheer">欢呼</button>
+              <button type="button" class="pose-btn" data-pose="dance">转圈</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="creator-right">
+          <div class="creator-scroll">
+            <!-- Identity -->
+            <section class="form-section">
+              <div class="section-title">身份信息</div>
+              <div class="field-row">
+                <label for="char-name">角色昵称</label>
+                <input id="char-name" type="text" maxlength="14" placeholder="输入你的昵称，如：雁栖追风者" />
+              </div>
+              <div class="field-row">
+                <label for="char-institute">所属学院 / 培养单位</label>
+                <select id="char-institute"></select>
+              </div>
+            </section>
+
+            <!-- Presets -->
+            <section class="form-section">
+              <div class="section-title-row">
+                <span class="section-title">快速形象模板</span>
+                <button type="button" id="btn-randomize" class="mini-btn">🎲 随机搭配</button>
+              </div>
+              <div id="preset-grid" class="preset-grid"></div>
+            </section>
+
+            <!-- Appearance -->
+            <section class="form-section">
+              <div class="section-title">外貌与发型</div>
+              <div class="field-group">
+                <span class="field-label">体型风格</span>
+                <div id="opt-body" class="pill-group"></div>
+              </div>
+              <div class="field-group">
+                <span class="field-label">发型</span>
+                <div id="opt-hair" class="pill-group"></div>
+              </div>
+              <div class="field-group">
+                <span class="field-label">发色</span>
+                <div id="opt-hair-color" class="swatch-group"></div>
+              </div>
+              <div class="field-group">
+                <span class="field-label">肤色</span>
+                <div id="opt-skin" class="swatch-group"></div>
+              </div>
+              <div class="field-group">
+                <span class="field-label">眼镜</span>
+                <div id="opt-glasses" class="pill-group"></div>
+              </div>
+            </section>
+
+            <!-- Outfit -->
+            <section class="form-section">
+              <div class="section-title">校园穿搭与配饰</div>
+              <div class="field-group">
+                <span class="field-label">上装款式</span>
+                <div id="opt-top" class="pill-group"></div>
+              </div>
+              <div class="field-group">
+                <span class="field-label">上装配色</span>
+                <div id="opt-top-color" class="swatch-group"></div>
+              </div>
+              <div class="field-group">
+                <span class="field-label">下装配色</span>
+                <div id="opt-bottom-color" class="swatch-group"></div>
+              </div>
+              <div class="field-group">
+                <span class="field-label">配饰与背包</span>
+                <div id="opt-accessory" class="pill-group"></div>
+              </div>
+            </section>
+
+            <!-- Spawn choice -->
+            <section class="form-section">
+              <div class="section-title">出生点选择</div>
+              <div id="opt-spawn" class="pill-group"></div>
+            </section>
+          </div>
+
+          <div class="creator-footer">
+            <button type="button" id="btn-enter-world" class="primary-cta">
+              <span>进入雁栖湖大世界</span>
+              <span class="cta-arrow">→</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- In-World HUD -->
+      <div id="hud" class="hud hidden">
+        <!-- Top Left: Brand, Location & Online Counter -->
+        <div class="hud-top-left">
+          <div class="hud-card brand-card">
+            <div class="brand-dot"></div>
+            <div>
+              <div class="brand-main">中国科学院大学 · 雁栖湖校区</div>
+              <div class="brand-sub">
+                <span id="hud-zone">西区正门广场</span>
+                <span class="sep">·</span>
+                <button type="button" id="btn-lan-pill" class="lan-inline-pill" title="点击打开校园网局域网联机大厅 (L)">
+                  🌐 <span id="hud-online">在线 1 人</span>
+                </button>
+                <span class="sep">·</span>
+                <span id="hud-coords">X:0 Z:0</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Time of Day Bar -->
+          <div class="hud-card time-bar">
+            <button type="button" class="time-btn" data-time="7.2" title="晨光">🌅 晨光</button>
+            <button type="button" class="time-btn active" data-time="10.8" title="晴昼">☀️ 晴昼</button>
+            <button type="button" class="time-btn" data-time="17.5" title="落日">🌇 落日</button>
+            <button type="button" class="time-btn" data-time="21.5" title="夜色">🌙 夜色</button>
+            <input id="time-slider" type="range" min="5" max="23" step="0.1" value="10.8" title="平滑调节时间" />
+          </div>
+        </div>
+
+        <!-- Top Right: Minimap & Action Buttons -->
+        <div class="hud-top-right">
+          <div class="minimap-shell hud-card">
+            <canvas id="minimap-canvas" width="184" height="184"></canvas>
+            <div class="minimap-north">N</div>
+            <div class="minimap-footer">
+              <span id="minimap-mode">步行中</span>
+              <button type="button" id="btn-open-map" class="mini-pill" title="校园传送地图 (M)">地图 M</button>
+            </div>
+          </div>
+
+          <div class="quick-actions">
+            <button type="button" id="btn-edit-avatar" class="icon-btn" title="重新装扮人物">👤 换装</button>
+            <button type="button" id="btn-passport" class="icon-btn" title="雁栖湖打卡护照">🏅 打卡 <span id="hud-stamps">0/14</span></button>
+            <button type="button" id="btn-cat-dex" class="icon-btn cat-dex-btn" title="果壳猫谱 · 校园猫咪图鉴 (K)">🐱 猫谱 <span id="hud-cats">0/10</span></button>
+            <button type="button" id="btn-garage" class="icon-btn garage-btn" title="果壳车库 · 单车/电驴/摩托/跑车/劳斯莱斯 (T)">🚗 车库</button>
+            <button type="button" id="btn-camera" class="icon-btn" title="切换人称视角 (V)">👁️ 视角</button>
+            <button type="button" id="btn-drone" class="icon-btn" title="无人机航拍模式 (F)">🛸 航拍</button>
+            <button type="button" id="btn-lan-lobby" class="icon-btn lan-btn" title="校园网局域网联机 · 邀请同学同服游玩 (L)">🌐 联机</button>
+            <button type="button" id="btn-photo" class="icon-btn" title="拍摄校园明信片 (P)">📷 留影</button>
+          </div>
+        </div>
+
+        <!-- Center Top: Landmark Arrival Toast -->
+        <div id="landmark-toast" class="landmark-toast hidden">
+          <div class="toast-kicker">已抵达地标</div>
+          <div id="toast-title" class="toast-title">图书馆</div>
+          <div id="toast-desc" class="toast-desc">西区中轴线视觉焦点</div>
+        </div>
+
+        <!-- Center Bottom: Cat Petting Bar, Interact Prompt & Emotes -->
+        <div class="hud-bottom-center">
+          <div id="cat-action-bar" class="cat-action-bar hidden">
+            <button type="button" id="btn-pet-cat" class="cat-act-btn primary">
+              <span class="key-cap">E</span>
+              <span id="cat-pet-label">撸猫：橘座</span>
+            </button>
+            <button type="button" id="btn-feed-cat" class="cat-act-btn treat">
+              <span class="key-cap">G</span>
+              <span>🐟 喂小鱼干</span>
+            </button>
+            <button type="button" id="btn-follow-cat" class="cat-act-btn follow">
+              <span id="cat-follow-label">🐾 带它散步</span>
+            </button>
+          </div>
+
+          <div id="interact-prompt" class="interact-prompt hidden">
+            <span class="key-cap">E</span>
+            <span id="interact-text">打卡：图书馆</span>
+          </div>
+
+          <div id="speedometer" class="speedometer hud-card hidden">
+            <div class="speed-left">
+              <span id="speed-icon" class="speed-icon">🚗</span>
+              <div>
+                <div id="speed-veh-name" class="speed-veh-name">劳斯莱斯 · 幻影</div>
+                <div class="speed-hint">WASD 驾驶 · Shift 氮气加速 · Space 刹车</div>
+              </div>
+            </div>
+            <div class="speed-readout">
+              <span id="speed-val" class="speed-val">0</span>
+              <span class="speed-unit">km/h</span>
+            </div>
+            <div class="speed-actions">
+              <button type="button" id="btn-horn" class="speed-mini-btn" title="鸣笛 (H)">🔊 鸣笛</button>
+              <button type="button" id="btn-switch-veh" class="speed-mini-btn" title="切换载具 (T)">🚗 换车</button>
+              <button type="button" id="btn-dismount" class="speed-mini-btn exit" title="下车步行 (B)">🚶 下车</button>
+            </div>
+          </div>
+
+          <div class="emote-dock hud-card">
+            <button type="button" class="emote-btn" data-emote="wave" title="挥手打招呼 (1)">👋 挥手 <kbd>1</kbd></button>
+            <button type="button" class="emote-btn" data-emote="cheer" title="欢呼庆祝 (2)">🎉 欢呼 <kbd>2</kbd></button>
+            <button type="button" class="emote-btn" data-emote="sit" title="休息坐下 (3)">🪑 坐下 <kbd>3</kbd></button>
+            <button type="button" class="emote-btn" data-emote="dance" title="开心转圈 (4)">💃 转圈 <kbd>4</kbd></button>
+          </div>
+
+          <div class="controls-legend">
+            <span><kbd>WASD</kbd> 移动</span>
+            <span><kbd>Shift</kbd> 疾跑</span>
+            <span><kbd>Space</kbd> 跳跃</span>
+            <span><kbd>E</kbd> 撸猫/互动</span>
+            <span><kbd>G</kbd> 喂小鱼干</span>
+            <span><kbd>K</kbd> 果壳猫谱</span>
+            <span><kbd>T</kbd> 车库</span>
+            <span><kbd>B</kbd> 上/下车</span>
+            <span><kbd>H</kbd> 鸣笛</span>
+            <span><kbd>L</kbd> 局域网联机</span>
+            <span><kbd>F</kbd> 航拍</span>
+            <span><kbd>M</kbd> 传送</span>
+            <span>点击小猫也可直接撸猫</span>
+          </div>
+        </div>
+
+        <!-- Bottom Left: World Chat -->
+        <div class="hud-bottom-left">
+          <div class="chat-panel hud-card">
+            <div id="chat-messages" class="chat-messages"></div>
+            <form id="chat-form" class="chat-form">
+              <input id="chat-input" type="text" maxlength="120" placeholder="按 Enter 发送世界消息..." autocomplete="off" />
+              <button type="submit">发送</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- NPC Dialogue Modal -->
+        <div id="npc-dialog" class="npc-dialog hud-card hidden">
+          <div class="npc-dialog-head">
+            <span id="npc-dialog-name" class="npc-name">林学姐</span>
+            <span id="npc-dialog-tag" class="npc-tag">计算机学院</span>
+          </div>
+          <p id="npc-dialog-text" class="npc-text"></p>
+          <div class="npc-dialog-foot">按 E 或点击关闭</div>
+        </div>
+
+        <!-- Fast Travel Map Modal -->
+        <div id="map-modal" class="modal-backdrop hidden">
+          <div class="modal-card map-modal-card">
+            <div class="modal-header">
+              <div>
+                <h3>雁栖湖校区 · 快速传送导览</h3>
+                <p>选择任意校园地标一键抵达，漫步西区与东区全景</p>
+              </div>
+              <button type="button" id="btn-close-map" class="close-btn">✕</button>
+            </div>
+            <div id="map-tabs" class="map-tabs"></div>
+            <div id="map-grid" class="map-grid"></div>
+          </div>
+        </div>
+
+        <!-- Check-in Passport Modal -->
+        <div id="passport-modal" class="modal-backdrop hidden">
+          <div class="modal-card passport-modal-card">
+            <div class="modal-header">
+              <div>
+                <h3>雁栖湖打卡护照</h3>
+                <p>漫游校园标志性建筑与观景台，按 E 收集你的专属果壳印章</p>
+              </div>
+              <button type="button" id="btn-close-passport" class="close-btn">✕</button>
+            </div>
+            <div id="passport-grid" class="passport-grid"></div>
+          </div>
+        </div>
+
+        <!-- UCAS Campus Cat Encyclopedia Modal ("果壳猫谱") -->
+        <div id="cat-modal" class="modal-backdrop hidden">
+          <div class="modal-card cat-modal-card">
+            <div class="modal-header">
+              <div>
+                <h3>🐱 果壳猫谱 · 雁栖湖校园猫咪图鉴</h3>
+                <p id="cat-modal-sub">寻找散落在雁栖湖各处的 10 位明星校园猫，靠近按 E 或点击小猫即可撸猫、喂小鱼干，好感度满可带它逛校园！</p>
+              </div>
+              <button type="button" id="btn-close-cats" class="close-btn">✕</button>
+            </div>
+            <div id="cat-grid" class="cat-grid"></div>
+          </div>
+        </div>
+
+        <!-- UCAS Vehicle Garage Modal ("果壳豪华车库") -->
+        <div id="garage-modal" class="modal-backdrop hidden">
+          <div class="modal-card garage-modal-card">
+            <div class="modal-header">
+              <div>
+                <h3>🚗 果壳豪华车库 · 雁栖湖载具中心</h3>
+                <p>从国科大单车、小电驴、重机摩托到超跑与劳斯莱斯幻影，任选座驾驰骋雁栖湖校区！</p>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <button type="button" id="btn-garage-dismount" class="mini-btn">🚶 下车步行</button>
+                <button type="button" id="btn-close-garage" class="close-btn">✕</button>
+              </div>
+            </div>
+            <div id="garage-tabs" class="map-tabs"></div>
+            <div id="garage-grid" class="garage-grid"></div>
+          </div>
+        </div>
+
+        <!-- Campus LAN Multiplayer Lobby Modal ("校园网局域网联机大厅") -->
+        <div id="lan-modal" class="modal-backdrop hidden">
+          <div class="modal-card lan-modal-card">
+            <div class="modal-header">
+              <div>
+                <h3>🌐 校园网局域网联机大厅 · UCAS LAN</h3>
+                <p>只要连接同一校园网 / Wi-Fi，把下方局域网地址发给同学即可实时同服逛校园、赛车、撸猫与聊天！</p>
+              </div>
+              <button type="button" id="btn-close-lan" class="close-btn">✕</button>
+            </div>
+            <div class="lan-status-bar">
+              <span id="lan-conn-dot" class="lan-dot"></span>
+              <span id="lan-conn-text">正在检测校园网联机状态...</span>
+              <span id="lan-ping-badge" class="lan-ping-badge">-- ms</span>
+            </div>
+            <div class="lan-section">
+              <div class="lan-sec-title">📡 本机校园网联机地址（发给同 Wi-Fi / 校园网同学用浏览器打开）</div>
+              <div id="lan-url-list" class="lan-url-list"></div>
+              <div class="lan-tip">💡 若同学无法打开，请在房主电脑 Windows 防火墙放行 <code>TCP 5173</code> 端口，或将网络配置设为“专用网络”。</div>
+            </div>
+            <div class="lan-section" style="flex:1;min-height:0;display:flex;flex-direction:column;">
+              <div class="lan-sec-title">👥 当前在线果壳同学（<span id="lan-online-count">1</span> 人 · 实时同步人物、载具与聊天气泡）</div>
+              <div id="lan-player-list" class="lan-player-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
