@@ -82,6 +82,26 @@ export class HudUI {
     }
   }
 
+  exportStamps() {
+    return [...this.collectedStamps];
+  }
+
+  importStamps(stampsArr) {
+    if (!Array.isArray(stampsArr)) return;
+    let changed = false;
+    for (const id of stampsArr) {
+      if (typeof id === 'string' && !this.collectedStamps.has(id)) {
+        this.collectedStamps.add(id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this._saveStamps();
+      this._updateStampBadge();
+      this._renderPassportModal();
+    }
+  }
+
   show() {
     this.hudEl.classList.remove('hidden');
   }

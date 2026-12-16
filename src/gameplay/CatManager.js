@@ -316,18 +316,43 @@ export class CatManager {
 
   _saveState() {
     try {
-      const out = {};
-      for (const c of this.cats) {
-        out[c.id] = {
-          affection: c.affection,
-          petCount: c.petCount,
-          discovered: c.discovered,
-        };
-      }
+      const out = this.exportState();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(out));
     } catch {
       // ignore storage errors
     }
+  }
+
+  exportState() {
+    const out = {};
+    for (const c of this.cats) {
+      out[c.id] = {
+        affection: c.affection,
+        petCount: c.petCount,
+        discovered: c.discovered,
+      };
+    }
+    return out;
+  }
+
+  importState(savedMap) {
+    if (!savedMap || typeof savedMap !== 'object') return;
+    let changed = false;
+    for (const c of this.cats) {
+      const incoming = savedMap[c.id];
+      if (!incoming) continue;
+      const nextAff = Math.max(c.affection || 0, Number(incoming.affection || 0));
+      const nextPet = Math.max(c.petCount || 0, Number(incoming.petCount || 0));
+      const nextDisc = Boolean(c.discovered || incoming.discovered || nextAff > 0);
+      if (nextAff !== c.affection || nextPet !== c.petCount || nextDisc !== c.discovered) {
+        c.affection = nextAff;
+        c.petCount = nextPet;
+        c.discovered = nextDisc;
+        updateCatLabelTexture(c.parts.labelSprite, c.name, c.affection);
+        changed = true;
+      }
+    }
+    if (changed) this._saveState();
   }
 
   _spawnCats() {

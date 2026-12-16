@@ -989,8 +989,33 @@ textarea {
 .map-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin-bottom: 14px;
+}
+
+.map-tab {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(18, 30, 52, 0.72);
+  color: rgba(214, 228, 248, 0.84);
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 7px 14px;
+  border-radius: 99px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.map-tab:hover {
+  background: rgba(34, 60, 104, 0.88);
+  color: #fff;
+  border-color: rgba(147, 197, 253, 0.45);
+}
+
+.map-tab.active {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  border-color: rgba(191, 219, 254, 0.72);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
 }
 
 .map-grid,
@@ -1745,6 +1770,408 @@ textarea {
 
 .lan-ride-btn:hover {
   background: rgba(22, 163, 108, 0.98);
+}
+
+/* ==================== UCAS ACCOUNT MANAGEMENT SYSTEM ==================== */
+.creator-account-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(24, 52, 92, 0.78), rgba(16, 30, 54, 0.86));
+  border: 1px solid rgba(112, 182, 255, 0.34);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24);
+}
+
+.acc-bar-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.acc-status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.7);
+  flex-shrink: 0;
+}
+
+.acc-status-dot.online {
+  background: #4ade80;
+  box-shadow: 0 0 10px rgba(74, 222, 128, 0.85);
+}
+
+.acc-bar-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #f4f8ff;
+}
+
+.acc-bar-handle {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(168, 206, 255, 0.85);
+}
+
+.acc-bar-sub {
+  font-size: 11px;
+  color: rgba(206, 220, 240, 0.72);
+  margin-top: 2px;
+}
+
+.acc-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mini-btn.accent {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  border-color: rgba(147, 197, 253, 0.65);
+  color: #fff;
+  font-weight: 700;
+}
+
+.mini-btn.accent:hover {
+  background: linear-gradient(135deg, #3b82f6, #2563eb);
+}
+
+.mini-btn.ghost {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(226, 236, 250, 0.82);
+}
+
+.mini-btn.danger-btn {
+  background: rgba(196, 42, 42, 0.86);
+  border-color: rgba(252, 165, 165, 0.55);
+  color: #fff;
+  font-weight: 700;
+  padding: 9px 16px;
+  white-space: nowrap;
+}
+
+.mini-btn.danger-btn:hover {
+  background: rgba(224, 48, 48, 0.96);
+}
+
+.acc-inline-pill.logged-in {
+  background: rgba(22, 138, 92, 0.45);
+  border-color: rgba(134, 239, 172, 0.5);
+  color: #dcfce7;
+}
+
+.account-btn {
+  border-color: rgba(147, 197, 253, 0.46);
+  background: rgba(28, 56, 108, 0.78);
+}
+
+.account-btn:hover {
+  background: rgba(38, 84, 164, 0.92);
+  border-color: rgba(191, 219, 254, 0.82);
+}
+
+.account-btn.active {
+  background: linear-gradient(135deg, #1b7f5e, #15624a);
+  border-color: rgba(134, 239, 172, 0.75);
+}
+
+.account-modal-backdrop {
+  z-index: 95;
+}
+
+.account-modal-card {
+  width: min(740px, 94vw);
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.acc-feedback {
+  padding: 10px 14px;
+  border-radius: 11px;
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 12px;
+}
+
+.acc-feedback.success {
+  background: rgba(22, 148, 96, 0.25);
+  border: 1px solid rgba(110, 231, 183, 0.5);
+  color: #bbf7d0;
+}
+
+.acc-feedback.error {
+  background: rgba(204, 44, 44, 0.28);
+  border: 1px solid rgba(252, 165, 165, 0.55);
+  color: #fecaca;
+}
+
+.acc-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.acc-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.acc-form-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 460px;
+}
+
+.acc-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.acc-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.acc-submit-btn {
+  margin-top: 4px;
+  width: 100%;
+  justify-content: center;
+}
+
+.acc-note {
+  font-size: 12px;
+  color: rgba(205, 222, 245, 0.74);
+  line-height: 1.5;
+}
+
+.acc-member-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.acc-hero-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(26, 62, 114, 0.65), rgba(16, 30, 56, 0.85));
+  border: 1px solid rgba(147, 197, 253, 0.35);
+}
+
+.acc-hero-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.acc-avatar-circle {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  background: linear-gradient(135deg, #2563eb, #0f766e);
+  border: 2px solid rgba(191, 219, 254, 0.65);
+  flex-shrink: 0;
+}
+
+.acc-card-name {
+  font-size: 17px;
+  font-weight: 800;
+  color: #fff;
+}
+
+.acc-card-handle {
+  font-size: 12px;
+  color: #93c5fd;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.acc-card-meta {
+  font-size: 11.5px;
+  color: rgba(208, 222, 242, 0.72);
+  margin-top: 2px;
+}
+
+.acc-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.acc-stat-box {
+  background: rgba(15, 26, 46, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.acc-stat-label {
+  font-size: 11.5px;
+  color: rgba(200, 216, 238, 0.74);
+}
+
+.acc-stat-box strong {
+  font-size: 17px;
+  font-weight: 900;
+  color: #f8fafc;
+}
+
+.acc-sec-box {
+  background: rgba(14, 24, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+
+.acc-sec-box.danger {
+  background: rgba(74, 18, 24, 0.45);
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.acc-logout-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.acc-sec-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #f1f5f9;
+  margin-bottom: 4px;
+}
+
+.acc-del-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.acc-del-row input {
+  flex: 1;
+  background: rgba(10, 16, 28, 0.85);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  border-radius: 10px;
+  color: #fff;
+  padding: 9px 12px;
+  font-size: 13px;
+}
+
+.acc-dir-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.acc-dir-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: rgba(208, 222, 242, 0.78);
+}
+
+.acc-dir-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.acc-dir-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: rgba(16, 28, 48, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.acc-dir-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: #fff;
+}
+
+.acc-dir-meta {
+  font-size: 12px;
+  color: rgba(198, 218, 244, 0.78);
+  margin-top: 2px;
+}
+
+.acc-dir-bio {
+  font-size: 11.5px;
+  color: rgba(168, 192, 224, 0.68);
+  margin-top: 3px;
+}
+
+.acc-dir-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.acc-uid-pill {
+  font-size: 11px;
+  font-weight: 700;
+  color: #93c5fd;
+  background: rgba(37, 99, 235, 0.25);
+  border: 1px solid rgba(147, 197, 253, 0.35);
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+
+.acc-dir-time {
+  font-size: 11px;
+  color: rgba(190, 208, 232, 0.6);
+}
+
+.acc-dir-empty {
+  padding: 22px;
+  text-align: center;
+  font-size: 13px;
+  color: rgba(202, 218, 242, 0.7);
+}
+
+@media (max-width: 700px) {
+  .acc-grid-2,
+  .acc-grid-3,
+  .acc-stats-grid {
+    grid-template-columns: 1fr;
+  }
+  .creator-account-bar,
+  .acc-hero-card,
+  .acc-logout-box,
+  .acc-del-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 
 @media (max-width: 1220px) {

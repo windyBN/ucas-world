@@ -4,11 +4,75 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
+import { handleAuthAction } from './lib/authCore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVE_DIST = process.argv.includes('--serve-dist');
 const PORT = Number(process.env.PORT || (SERVE_DIST ? 5173 : 5174));
 const DIST_DIR = path.join(__dirname, 'dist');
+const ACCOUNTS_DIR = path.join(__dirname, 'data');
+const ACCOUNTS_FILE = path.join(ACCOUNTS_DIR, 'accounts.json');
+
+function loadAccountsDb() {
+  try {
+    if (!fs.existsSync(ACCOUNTS_FILE)) return { users: {}, directory: [] };
+    const parsed = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8'));
+    return {
+      users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+      directory: Array.isArray(parsed.directory) ? parsed.directory : [],
+    };
+  } catch {
+    return { users: {}, directory: [] };
+  }
+}
+
+function saveAccountsDb(db) {
+  try {
+    fs.mkdirSync(ACCOUNTS_DIR, { recursive: true });
+    fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify(db, null, 2), 'utf8');
+  } catch (err) {
+    console.error('[server] Failed to save accounts.json:', err?.message || err);
+  }
+}
+
+const accountsDb = loadAccountsDb();
+const localAccountStore = {
+  getUser: async (key) => accountsDb.users[key] || null,
+  setUser: async (key, rec) => {
+    accountsDb.users[key] = rec;
+    saveAccountsDb(accountsDb);
+  },
+  deleteUser: async (key) => {
+    delete accountsDb.users[key];
+    saveAccountsDb(accountsDb);
+  },
+  getDirectory: async () => accountsDb.directory,
+  setDirectory: async (dir) => {
+    accountsDb.directory = dir;
+    saveAccountsDb(accountsDb);
+  },
+};
+
+function readRequestJson(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 512 * 1024) {
+        reject(new Error('Body too large'));
+      }
+    });
+    req.on('end', () => {
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -50,8 +114,42 @@ function getLanAddresses() {
   return list;
 }
 
-const server = http.createServer((req, res) => {
-  const cleanUrl = (req.url || '/').split('?')[0];
+const server = http.createServer(async (req, res) => {
+  const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const cleanUrl = parsedUrl.pathname;
+
+  // Account Management API (/api/auth) — identical contract to Vercel Serverless api/auth.js
+  if (cleanUrl === '/api/auth') {
+    const corsHeaders = {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    };
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, corsHeaders);
+      res.end();
+      return;
+    }
+    try {
+      const body = req.method === 'POST' ? await readRequestJson(req) : {};
+      const action = req.method === 'GET' ? parsedUrl.searchParams.get('action') || 'me' : body.action || '';
+      const result = await handleAuthAction({
+        method: req.method || 'GET',
+        action,
+        body,
+        authHeader: req.headers.authorization || '',
+        store: localAccountStore,
+      });
+      res.writeHead(result.status, corsHeaders);
+      res.end(JSON.stringify(result.data));
+    } catch (err) {
+      res.writeHead(400, corsHeaders);
+      res.end(JSON.stringify({ ok: false, error: '请求格式错误: ' + (err?.message || 'invalid JSON') }));
+    }
+    return;
+  }
 
   // Live Campus LAN Discovery & Room Roster API
   if (cleanUrl === '/api/lan-info') {

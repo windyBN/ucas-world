@@ -7,7 +7,7 @@ import { buildCampusBuildings } from './world/BuildingsBuilder.js';
 import { buildCampusEnvironment } from './world/EnvironmentBuilder.js';
 import { buildCampusTrees } from './world/TreeSystem.js';
 import { PhysicsSystem } from './world/PhysicsSystem.js';
-import { getDefaultProfile } from './avatar/AvatarConfig.js';
+import { getDefaultProfile, saveProfile } from './avatar/AvatarConfig.js';
 import { buildAvatar } from './avatar/AvatarBuilder.js';
 import { PlayerController } from './gameplay/PlayerController.js';
 import { NpcManager } from './gameplay/NpcManager.js';
@@ -15,9 +15,11 @@ import { CatManager } from './gameplay/CatManager.js';
 import { WildlifeManager } from './gameplay/WildlifeManager.js';
 import { CombatEffects } from './gameplay/CombatEffects.js';
 import { MultiplayerClient } from './gameplay/MultiplayerClient.js';
+import { AccountClient } from './gameplay/AccountClient.js';
 import { getVehicleSpec } from './vehicles/VehicleCatalog.js';
 import { CharacterCreatorUI } from './ui/CharacterCreatorUI.js';
 import { HudUI } from './ui/HudUI.js';
+import { AccountUI } from './ui/AccountUI.js';
 import { MinimapRenderer } from './ui/MinimapRenderer.js';
 
 const setProgress = (pct, msg) => {
@@ -91,6 +93,7 @@ async function bootstrap() {
   let nearbyCat = null;
   let nearbyBoardableDriver = null;
   const collisionCooldowns = new Map(); // remoteId -> timestamp ms
+  const accountStats = { hitsDealt: 0, hitsTaken: 0, koCount: 0, ridesCount: 0 };
 
   const mp = new MultiplayerClient(scene, {
     onOnlineCount: (n) => hud.setOnlineCount(n),
@@ -114,6 +117,8 @@ async function bootstrap() {
   });
 
   controller.onDamageTaken = ({ damage, hp, maxHp, attackerName, kind, ko }) => {
+    accountStats.hitsTaken += 1;
+    if (ko) accountStats.koCount += 1;
     hud.updateHp(hp, maxHp);
     hud.flashDamage();
     if (ko) {
@@ -122,6 +127,7 @@ async function bootstrap() {
       const label = kind === 'vehicle' ? '载具撞击' : kind === 'crash' ? '高速撞墙' : '普通攻击';
       hud.showToast(`💥 受到 ${attackerName || '意外'} ${label} (-${damage} HP)`, `当前生命值 ${Math.round(hp)} / ${maxHp}`);
     }
+    scheduleCloudAccountSave();
   };
   controller.onRespawn = () => {
     hud.updateHp(controller.hp, controller.maxHp);
@@ -157,6 +163,7 @@ async function bootstrap() {
     controller.inputEnabled = true;
     hud.show();
     mp.connect(profile, [controller.position.x, controller.position.y, controller.position.z], controller.activeVehicleId);
+    scheduleCloudAccountSave();
   };
 
   const creator = new CharacterCreatorUI(playerProfile, (profile, spawnId) => {
@@ -304,6 +311,91 @@ async function bootstrap() {
   const initCatStats = cats.getCatStats();
   hud.updateCatBadge(initCatStats.discoveredCount, initCatStats.totalCats);
 
+  // ================= UCAS ACCOUNT MANAGEMENT & CLOUD SAVE SYNC =================
+  const getCurrentAccountSnapshot = () => {
+    const activeProf = creator.visible ? { ...creator.profile } : { ...playerProfile };
+    return {
+      avatarProfile: activeProf,
+      saveData: {
+        stamps: hud.exportStamps(),
+        cats: cats.exportState(),
+        favoriteVehicle: controller.activeVehicleId || null,
+        stats: { ...accountStats },
+      },
+    };
+  };
+
+  const applyAccountUser = (user, announce = false) => {
+    if (!user) return;
+    if (user.saveData?.stamps) hud.importStamps(user.saveData.stamps);
+    if (user.saveData?.cats) {
+      cats.importState(user.saveData.cats);
+      const st = cats.getCatStats();
+      hud.updateCatBadge(st.discoveredCount, st.totalCats);
+    }
+    if (user.saveData?.stats) {
+      accountStats.hitsDealt = Math.max(accountStats.hitsDealt, Number(user.saveData.stats.hitsDealt || 0));
+      accountStats.hitsTaken = Math.max(accountStats.hitsTaken, Number(user.saveData.stats.hitsTaken || 0));
+      accountStats.koCount = Math.max(accountStats.koCount, Number(user.saveData.stats.koCount || 0));
+      accountStats.ridesCount = Math.max(accountStats.ridesCount, Number(user.saveData.stats.ridesCount || 0));
+    }
+
+    const mergedProfile = {
+      ...(user.avatarProfile || playerProfile),
+      name: user.displayName || user.avatarProfile?.name || playerProfile.name,
+      institute: user.institute || user.avatarProfile?.institute || playerProfile.institute,
+    };
+    playerProfile = mergedProfile;
+    saveProfile(mergedProfile);
+
+    if (creator.visible) {
+      creator.show(mergedProfile);
+    } else if (inWorld) {
+      spawnPlayer(mergedProfile, undefined, true);
+      if (announce) {
+        hud.showToast(`🔐 已登录果壳账号：${user.displayName}`, `@${user.username} · 云端形象与打卡/猫谱进度已同步！`);
+      }
+    }
+  };
+
+  let accountClient = null;
+  let accountUI = null;
+
+  function scheduleCloudAccountSave() {
+    if (accountClient && accountClient.isLoggedIn()) {
+      accountClient.scheduleSave(getCurrentAccountSnapshot, 2200);
+    }
+  }
+
+  accountClient = new AccountClient({
+    onAuthChange: () => {
+      accountUI?.renderStatusBars();
+    },
+  });
+
+  accountUI = new AccountUI(accountClient, {
+    getCurrentSnapshot: getCurrentAccountSnapshot,
+    onLoginSuccess: (user) => applyAccountUser(user, true),
+    onProfileUpdated: (user) => applyAccountUser(user, false),
+    onLogout: () => {
+      if (inWorld) {
+        hud.showToast('👋 已退出登录', '当前以游客身份继续畅游雁栖湖');
+      }
+    },
+  });
+
+  window.addEventListener('beforeunload', () => {
+    if (accountClient.isLoggedIn()) {
+      const snap = getCurrentAccountSnapshot();
+      fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accountClient.token}` },
+        body: JSON.stringify({ action: 'saveProgress', avatarProfile: snap.avatarProfile, ...snap.saveData }),
+        keepalive: true,
+      }).catch(() => {});
+    }
+  });
+
   function petSpecificCat(catId, isTreat = false) {
     const cat = cats.getCatById(catId);
     if (!cat) return;
@@ -323,6 +415,7 @@ async function bootstrap() {
       isTreat ? `🐟 投喂了 ${cat.name} 小鱼干！` : `🐾 正在撸 ${cat.name}（${cat.breed}）`,
       `${res.line} · 好感度 ${'♥'.repeat(cat.affection)}${'♡'.repeat(5 - cat.affection)}`
     );
+    scheduleCloudAccountSave();
   }
 
   function handleBasicAttack() {
@@ -357,6 +450,8 @@ async function bootstrap() {
         combatFx.spawnImpactBurst(r.currentPos, '#ff6b6b', 12);
         combatFx.spawnDamagePopup(r.currentPos, `-${dmg}`, '#ff6b6b');
         hud.showToast(`👊 命中 ${r.profile?.name || '同学'}！`, `造成 ${dmg} 点普通攻击伤害并击退对方！`);
+        accountStats.hitsDealt += 1;
+        scheduleCloudAccountSave();
         hitAny = true;
       }
     }
@@ -390,6 +485,8 @@ async function bootstrap() {
     const seatIdx = mp.getFreeSeatIndexForDriver(drv.id);
     const spec = controller.boardPassenger(drv.id, drv.vehicleId, seatIdx);
     controller.syncWithDriver(drv.currentPos, drv.currentYaw, drv.vehicleId);
+    accountStats.ridesCount += 1;
+    scheduleCloudAccountSave();
     hud.showToast(`🚘 已上车同乘：${drv.profile?.name || '同学'} 的 ${spec.name}`, '按 R 或 B 可随时下车！');
   }
 
@@ -413,6 +510,7 @@ async function bootstrap() {
       hud.collectStamp(currentInteractTarget.landmark);
       controller.triggerEmote('cheer');
       mp.sendEmote('cheer');
+      scheduleCloudAccountSave();
     }
   }
 
@@ -424,7 +522,7 @@ async function bootstrap() {
     downPos = { x: e.clientX, y: e.clientY };
   });
   canvas.addEventListener('pointerup', (e) => {
-    if (!inWorld || creator.visible || hud.isModalOpen()) return;
+    if (!inWorld || creator.visible || hud.isModalOpen() || accountUI.isOpen()) return;
     if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 7) return; // Ignore camera drag
     pointerNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
     pointerNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
@@ -443,8 +541,15 @@ async function bootstrap() {
 
   // Global keyboard shortcuts inside the world
   window.addEventListener('keydown', (e) => {
-    if (!inWorld || creator.visible) return;
-    const inInput = document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA';
+    if (e.code === 'Escape' && accountUI.isOpen()) {
+      accountUI.close();
+      return;
+    }
+    if (!inWorld || creator.visible || accountUI.isOpen()) return;
+    const inInput =
+      document.activeElement?.tagName === 'INPUT' ||
+      document.activeElement?.tagName === 'TEXTAREA' ||
+      document.activeElement?.tagName === 'SELECT';
 
     if (e.code === 'Enter' && !inInput) {
       e.preventDefault();
@@ -479,6 +584,9 @@ async function bootstrap() {
       hud.toggleGarageModal();
     } else if (e.code === 'KeyL') {
       hud.toggleLanModal();
+    } else if (e.code === 'KeyU') {
+      if (accountUI.isOpen()) accountUI.close();
+      else accountUI.open();
     } else if (e.code === 'KeyJ') {
       handleBasicAttack();
     } else if (e.code === 'KeyR') {
@@ -502,9 +610,14 @@ async function bootstrap() {
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  // Finish loading -> open Character Creator Studio over live orbiting campus backdrop!
+  // Finish loading -> restore account session (if any) & open Character Creator Studio!
   setProgress(100, `雁栖湖校区构建完成（共 ${trees.count} 棵植被与 ${CAMPUS_LANDMARKS.length} 处地标）`);
-  await new Promise((r) => setTimeout(r, 320));
+  const restoredUser = await accountClient.restoreSession();
+  if (restoredUser) {
+    applyAccountUser(restoredUser, false);
+  }
+  accountUI.renderStatusBars();
+  await new Promise((r) => setTimeout(r, 280));
   const loadingEl = document.getElementById('loading-screen');
   loadingEl.classList.add('fade-out');
   setTimeout(() => loadingEl.classList.add('hidden'), 650);
@@ -561,6 +674,9 @@ async function bootstrap() {
           controller.syncWithDriver(drv.currentPos, drv.currentYaw, drv.vehicleId);
         }
       }
+
+      // Disable character WASD while Account Modal or any HUD Modal is open
+      controller.inputEnabled = !accountUI.isOpen() && !hud.isModalOpen();
 
       controller.update(dt, elapsed);
       npcs.update(dt, elapsed, controller.position);
