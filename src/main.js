@@ -165,6 +165,7 @@ async function bootstrap() {
     },
     getLanState: () => ({
       connected: mp.connected,
+      transport: mp.transport,
       staticCloudMode: mp.staticCloudMode,
       latencyMs: mp.latencyMs,
       self: {

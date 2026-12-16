@@ -409,14 +409,16 @@ export class HudUI {
     const ping = document.getElementById('lan-ping-badge');
     dot.classList.toggle('offline', !state.connected);
     txt.textContent = state.connected
-      ? `已接入校园网局域网联机服（${location.host}）`
+      ? state.transport === 'cloud'
+        ? `已接入云端全网同服联机（${location.host}）`
+        : `已接入校园网局域网联机服（${location.host}）`
       : state.staticCloudMode
-        ? `当前为云端静态在线版（${location.host}，全功能单人畅玩）`
-        : '正在尝试重连局域网服务器...';
+        ? `云端联机暂不可用，当前离线单人模式（${location.host}）`
+        : '正在连接多人联机服务器...';
     ping.textContent = state.connected && state.latencyMs
       ? `延迟 ${state.latencyMs} ms`
       : state.staticCloudMode
-        ? '云端静态模式'
+        ? '离线模式'
         : '等待连接';
 
     // Render shareable LAN URLs

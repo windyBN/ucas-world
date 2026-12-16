@@ -4,64 +4,112 @@ import { animateAvatar } from '../avatar/AvatarAnimator.js';
 import { buildVehicleMesh } from '../vehicles/VehicleBuilder.js';
 import { getVehicleSpec } from '../vehicles/VehicleCatalog.js';
 
+function isLocalOrLanHost(hostname) {
+  if (!hostname) return true;
+  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1') return true;
+  if (/^10\./.test(hostname) || /^192\.168\./.test(hostname) || /^172\.(1[6-9]|2\d|3[01])\./.test(hostname)) {
+    return true;
+  }
+  return false;
+}
+
 export class MultiplayerClient {
   constructor(scene, callbacks = {}) {
     this.scene = scene;
     this.callbacks = callbacks;
     this.ws = null;
     this.connected = false;
-    this.myId = null;
+    this.transport = 'none'; // 'ws' | 'cloud' | 'none'
+    this.myId = `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
     this.latencyMs = null;
-    this.remotes = new Map(); // id -> { avatar, vehicleMesh, vehicleId, targetPos, targetYaw, anim, speed, steer, profile }
+    this.remotes = new Map();
     this.lastSendTime = 0;
+
     this.localProfile = null;
     this.localPos = [-14, 0, 59];
+    this.localRotY = 0;
+    this.localAnim = 'idle';
     this.localVehicleId = null;
+    this.localSpeed = 0;
+    this.localSteer = 0;
+
     this.reconnectTimer = null;
     this.pingTimer = null;
-    this.everConnected = false;
-    this.failCount = 0;
+    this.cloudTimer = null;
+    this.cloudInFlight = false;
+    this.lastChatSeq = 0;
+    this.cloudBootstrapped = false;
+    this.everConnectedWs = false;
     this.staticCloudMode = false;
+
+    this._bindUnload();
+  }
+
+  _bindUnload() {
+    window.addEventListener('pagehide', () => {
+      if (this.transport === 'cloud' && this.myId && navigator.sendBeacon) {
+        try {
+          const blob = new Blob([JSON.stringify({ action: 'leave', id: this.myId })], { type: 'application/json' });
+          navigator.sendBeacon('/api/world', blob);
+        } catch {
+          // ignore
+        }
+      }
+    });
   }
 
   connect(profile, initialPos, vehicleId = null) {
     this.localProfile = profile;
-    this.localPos = initialPos;
+    this.localPos = initialPos || this.localPos;
     this.localVehicleId = vehicleId;
 
+    // If already running Cloud Realtime Sync, immediately push updated profile!
+    if (this.transport === 'cloud') {
+      this._cloudSyncNow({ profile });
+      return;
+    }
+
+    // If already running WebSocket, immediately push updated profile!
     if (this.ws && this.ws.readyState === 1) {
       this._send({
         type: 'profile',
         profile,
-        pos: initialPos,
-        rotY: 0,
+        pos: this.localPos,
+        rotY: this.localRotY,
         vehicleId: this.localVehicleId,
       });
       return;
     }
     if (this.ws && this.ws.readyState === 0) return;
 
+    // On public cloud domains (e.g., ucas-world.vercel.app), connect directly to Vercel /api/world Realtime Sync!
+    if (!isLocalOrLanHost(location.hostname)) {
+      this._startCloudSync();
+      return;
+    }
+
+    // On localhost / Campus LAN, connect via low-latency WebSocket (/ws) with automatic fallback to /api/world!
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${proto}//${location.host}/ws`;
 
     try {
       this.ws = new WebSocket(url);
     } catch {
-      this._scheduleReconnect();
+      this._startCloudSync();
       return;
     }
 
     this.ws.addEventListener('open', () => {
       this.connected = true;
-      this.everConnected = true;
-      this.failCount = 0;
+      this.transport = 'ws';
+      this.everConnectedWs = true;
       this.staticCloudMode = false;
       clearTimeout(this.reconnectTimer);
       this._send({
         type: 'join',
         profile: this.localProfile,
         pos: this.localPos,
-        rotY: 0,
+        rotY: this.localRotY,
         vehicleId: this.localVehicleId,
       });
       this._startPingLoop();
@@ -90,7 +138,7 @@ export class MultiplayerClient {
         this._emitStateChange();
       } else if (msg.type === 'player_join') {
         this._upsertRemote(msg);
-        this.callbacks.onSystemMessage?.(`🌐 ${msg.profile?.name || '一位果壳同学'} 通过局域网加入了雁栖湖校区！`);
+        this.callbacks.onSystemMessage?.(`🌐 ${msg.profile?.name || '一位果壳同学'} 进入了雁栖湖校区！`);
         this._emitStateChange();
       } else if (msg.type === 'player_profile') {
         this._upsertRemote(msg);
@@ -142,24 +190,158 @@ export class MultiplayerClient {
         if (r.vehicleMesh) this.scene.remove(r.vehicleMesh);
       }
       this.remotes.clear();
-      if (!this.everConnected) {
-        this.failCount += 1;
-        if (this.failCount >= 2) {
-          this.staticCloudMode = true;
-          this._emitStateChange();
-          return; // Stop retrying infinitely on static hosts like Vercel / GitHub Pages
-        }
+      if (!this.everConnectedWs) {
+        // Fallback smoothly to Cloud Realtime Sync if local /ws isn't running
+        this._startCloudSync();
+        return;
       }
       this._emitStateChange();
       this._scheduleReconnect();
     });
   }
 
+  // =========================================================================
+  // VERCEL CLOUD SHARED-WORLD REALTIME SYNC (/api/world)
+  // =========================================================================
+  _startCloudSync() {
+    this.transport = 'cloud';
+    clearInterval(this.cloudTimer);
+    this._cloudSyncNow({ profile: this.localProfile });
+    this.cloudTimer = setInterval(() => {
+      this._cloudSyncNow();
+    }, 450);
+  }
+
+  async _cloudSyncNow(extra = {}) {
+    if (!this.localProfile) return;
+    const isUrgent = Boolean(extra.chatText || extra.emote || extra.horn || extra.profile);
+    if (this.cloudInFlight && !isUrgent) return;
+    this.cloudInFlight = true;
+
+    const t0 = performance.now();
+    try {
+      const res = await fetch('/api/world', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify({
+          action: 'sync',
+          id: this.myId,
+          profile: this.localProfile,
+          pos: [
+            Number(this.localPos[0].toFixed(2)),
+            Number(this.localPos[1].toFixed(2)),
+            Number(this.localPos[2].toFixed(2)),
+          ],
+          rotY: Number(this.localRotY.toFixed(3)),
+          anim: this.localAnim,
+          vehicleId: this.localVehicleId,
+          speed: Number(this.localSpeed.toFixed(2)),
+          steer: Number(this.localSteer.toFixed(2)),
+          sinceChatSeq: this.lastChatSeq,
+          ...extra,
+        }),
+      });
+
+      const ct = res.headers.get('content-type') || '';
+      if (!res.ok || !ct.includes('application/json')) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      if (!data.ok) throw new Error(data.error || 'sync_err');
+
+      this.connected = true;
+      this.staticCloudMode = false;
+      this.latencyMs = Math.max(1, Math.round(performance.now() - t0));
+
+      // Reconcile active remote players
+      const seenIds = new Set();
+      let rosterChanged = false;
+
+      for (const p of data.players || []) {
+        if (!p?.id || p.id === this.myId) continue;
+        seenIds.add(p.id);
+        const existing = this.remotes.get(p.id);
+
+        if (!existing) {
+          this._upsertRemote(p);
+          if (this.cloudBootstrapped) {
+            this.callbacks.onSystemMessage?.(`🌐 ${p.profile?.name || '一位果壳同学'} 进入了雁栖湖校区！`);
+          }
+          rosterChanged = true;
+        } else {
+          // Rebuild avatar only if profile changed
+          const sig = JSON.stringify(p.profile || {});
+          if (existing.profileSig !== sig) {
+            this._upsertRemote(p);
+            rosterChanged = true;
+          } else {
+            if (Array.isArray(p.pos)) {
+              existing.targetPos.set(p.pos[0], p.pos[1], p.pos[2]);
+            }
+            existing.targetYaw = p.rotY || 0;
+            existing.anim = p.anim || 'idle';
+            existing.speed = Number(p.speed || 0);
+            existing.steer = Number(p.steer || 0);
+            const nextVeh = p.vehicleId || null;
+            if (existing.vehicleId !== nextVeh) {
+              this._setRemoteVehicle(existing, nextVeh);
+              rosterChanged = true;
+            }
+            if (p.hornTs && p.hornTs > (existing.lastHornTs || 0)) {
+              existing.lastHornTs = p.hornTs;
+              this.showBubbleOnAvatar(existing.avatar, '🔊 嘀嘀！让一让~');
+            }
+          }
+        }
+      }
+
+      // Remove players who left or timed out
+      for (const [rid, r] of this.remotes.entries()) {
+        if (!seenIds.has(rid)) {
+          this.scene.remove(r.avatar);
+          if (r.vehicleMesh) this.scene.remove(r.vehicleMesh);
+          this.remotes.delete(rid);
+          this.callbacks.onSystemMessage?.(`${r.profile?.name || '一位同学'} 离开了校园`);
+          rosterChanged = true;
+        }
+      }
+
+      // Process newly arrived world chat messages!
+      if (Array.isArray(data.messages) && data.messages.length > 0) {
+        for (const m of data.messages) {
+          if (m.seq <= this.lastChatSeq) continue;
+          this.lastChatSeq = m.seq;
+          // On initial bootstrap only show recent chat if not already echoed locally
+          if (this.cloudBootstrapped || m.id !== this.myId) {
+            this.callbacks.onChatMessage?.(m);
+            if (m.id !== this.myId) {
+              const r = this.remotes.get(m.id);
+              if (r) this.showBubbleOnAvatar(r.avatar, m.text);
+            }
+          }
+        }
+      } else if (typeof data.chatSeq === 'number' && !this.cloudBootstrapped) {
+        this.lastChatSeq = data.chatSeq;
+      }
+
+      this.cloudBootstrapped = true;
+      this.callbacks.onOnlineCount?.(this.remotes.size + 1);
+      if (rosterChanged) this.callbacks.onRosterChange?.();
+    } catch {
+      this.connected = false;
+      this.staticCloudMode = true;
+      this._emitStateChange();
+    } finally {
+      this.cloudInFlight = false;
+    }
+  }
+
   _startPingLoop() {
     clearInterval(this.pingTimer);
     this._send({ type: 'ping', ts: performance.now() });
     this.pingTimer = setInterval(() => {
-      if (this.connected) this._send({ type: 'ping', ts: performance.now() });
+      if (this.connected && this.transport === 'ws') this._send({ type: 'ping', ts: performance.now() });
     }, 5000);
   }
 
@@ -220,6 +402,8 @@ export class MultiplayerClient {
       speed: Number(data.speed || 0),
       steer: Number(data.steer || 0),
       profile: data.profile || {},
+      profileSig: JSON.stringify(data.profile || {}),
+      lastHornTs: data.hornTs || 0,
     };
     const initVeh = data.vehicleId || (data.bike ? 'bike' : null);
     if (initVeh) this._setRemoteVehicle(entry, initVeh);
@@ -238,8 +422,20 @@ export class MultiplayerClient {
   }
 
   sendMove(pos, rotY, anim, bike, vehicleId = null, speed = 0, steer = 0) {
+    const prevVeh = this.localVehicleId;
     this.localPos = [pos.x, pos.y, pos.z];
+    this.localRotY = rotY;
+    this.localAnim = anim;
     this.localVehicleId = vehicleId;
+    this.localSpeed = speed;
+    this.localSteer = steer;
+
+    if (this.transport === 'cloud') {
+      // Immediately push vehicle change without waiting for next 450ms tick!
+      if (prevVeh !== vehicleId) this._cloudSyncNow();
+      return;
+    }
+
     const now = performance.now();
     if (!this.connected || now - this.lastSendTime < 60) return;
     this.lastSendTime = now;
@@ -256,6 +452,10 @@ export class MultiplayerClient {
   }
 
   sendChat(text) {
+    if (this.transport === 'cloud') {
+      this._cloudSyncNow({ chatText: text });
+      return;
+    }
     if (this.connected) {
       this._send({ type: 'chat', text });
     } else {
@@ -269,11 +469,19 @@ export class MultiplayerClient {
   }
 
   sendEmote(emote) {
-    if (this.connected) this._send({ type: 'emote', emote });
+    if (this.transport === 'cloud') {
+      this._cloudSyncNow({ emote });
+    } else if (this.connected) {
+      this._send({ type: 'emote', emote });
+    }
   }
 
   sendHorn(hornType) {
-    if (this.connected) this._send({ type: 'horn', hornType });
+    if (this.transport === 'cloud') {
+      this._cloudSyncNow({ horn: hornType || 'car' });
+    } else if (this.connected) {
+      this._send({ type: 'horn', hornType });
+    }
   }
 
   _send(obj) {
@@ -309,12 +517,13 @@ export class MultiplayerClient {
   }
 
   update(dt, elapsed) {
+    const posLerp = this.transport === 'cloud' ? Math.min(1, dt * 6.5) : Math.min(1, dt * 11);
     for (const r of this.remotes.values()) {
-      r.currentPos.lerp(r.targetPos, Math.min(1, dt * 11));
+      r.currentPos.lerp(r.targetPos, posLerp);
       let diff = r.targetYaw - r.currentYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      r.currentYaw += diff * Math.min(1, dt * 11);
+      r.currentYaw += diff * Math.min(1, dt * 9);
 
       if (r.vehicleMesh && r.vehicleId) {
         const spec = getVehicleSpec(r.vehicleId);
@@ -332,7 +541,6 @@ export class MultiplayerClient {
           );
         }
 
-        // Seat remote player's customized 3D avatar smoothly inside/on their 3D vehicle!
         const [sx, sy, sz] = spec.seatPos;
         const cosY = Math.cos(r.currentYaw);
         const sinY = Math.sin(r.currentYaw);
