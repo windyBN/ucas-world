@@ -7,6 +7,26 @@ import { WebSocketServer } from 'ws';
 import { handleAuthAction } from './lib/authCore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Load private .env file (never committed to git) into process.env
+try {
+  const envFile = path.join(__dirname, '.env');
+  if (fs.existsSync(envFile)) {
+    for (const line of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const k = trimmed.slice(0, eqIdx).trim();
+      let v = trimmed.slice(eqIdx + 1).trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+        v = v.slice(1, -1);
+      }
+      if (k && !(k in process.env)) process.env[k] = v;
+    }
+  }
+} catch {
+  // ignore .env parse errors
+}
 const SERVE_DIST = process.argv.includes('--serve-dist');
 const PORT = Number(process.env.PORT || (SERVE_DIST ? 5173 : 5174));
 const DIST_DIR = path.join(__dirname, 'dist');

@@ -537,7 +537,7 @@ export class AccountUI {
       listEl.innerHTML = '';
       for (const u of users) {
         const isSelf = u.username.toLowerCase() === user.username.toLowerCase();
-        const isRoot = u.username.toLowerCase() === 'superadmin';
+        const isRoot = u.uid === 'UCAS-ROOT01';
         const row = document.createElement('div');
         row.className = `acc-dir-row admin-user-row${u.banned ? ' banned' : ''}`;
         row.innerHTML = `
