@@ -45,6 +45,38 @@ export class AccountClient {
     return Boolean(this.token && this.user);
   }
 
+  getRole() {
+    if (!this.isLoggedIn()) return 'guest';
+    return this.user?.role || 'student';
+  }
+
+  isSuperAdmin() {
+    return this.getRole() === 'superadmin';
+  }
+
+  isAdmin() {
+    const r = this.getRole();
+    return r === 'superadmin' || r === 'admin';
+  }
+
+  getPermissions() {
+    const r = this.getRole();
+    return {
+      role: r,
+      canUseBackpack: true,
+      canForgeAll: r === 'superadmin',
+      canForgeConsumable: r === 'superadmin' || r === 'admin',
+      canRestockAll: r === 'superadmin',
+      canRestockConsumable: r === 'superadmin' || r === 'admin',
+      canGrantAll: r === 'superadmin',
+      canGrantConsumable: r === 'superadmin' || r === 'admin',
+      canManageRoles: r === 'superadmin',
+      canManageUsers: r === 'superadmin' || r === 'admin',
+      canDeleteUsers: r === 'superadmin',
+      canDeleteGlobalItems: r === 'superadmin',
+    };
+  }
+
   async _request(payload, method = 'POST') {
     const headers = { 'Content-Type': 'application/json' };
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
@@ -182,5 +214,46 @@ export class AccountClient {
   async fetchDirectory() {
     const res = await this._request({ action: 'directory' }, 'GET');
     return res.users || [];
+  }
+
+  async fetchGlobalItems() {
+    try {
+      const res = await this._request({ action: 'getGlobalItems' }, 'GET');
+      return res.items || [];
+    } catch {
+      return [];
+    }
+  }
+
+  async publishGlobalItem(item) {
+    const res = await this._request({ action: 'publishGlobalItem', item });
+    return res.item;
+  }
+
+  async deleteGlobalItem(itemId) {
+    return this._request({ action: 'deleteGlobalItem', itemId });
+  }
+
+  async adminListUsers() {
+    const res = await this._request({ action: 'adminListUsers' });
+    return res.users || [];
+  }
+
+  async adminSetRole(targetUsername, role) {
+    const res = await this._request({ action: 'adminSetRole', targetUsername, role });
+    return res.user;
+  }
+
+  async adminSetBanned(targetUsername, banned) {
+    const res = await this._request({ action: 'adminSetBanned', targetUsername, banned });
+    return res.user;
+  }
+
+  async adminGrantItem(targetUsername, itemId, itemCategory, qty = 1) {
+    return this._request({ action: 'adminGrantItem', targetUsername, itemId, itemCategory, qty });
+  }
+
+  async adminDeleteUser(targetUsername) {
+    return this._request({ action: 'adminDeleteUser', targetUsername });
   }
 }

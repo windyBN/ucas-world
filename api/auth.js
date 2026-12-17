@@ -43,6 +43,8 @@ const vercelStore = {
   deleteUser: (key) => cacheDel(`u:${key}`),
   getDirectory: () => cacheGet('directory'),
   setDirectory: (dir) => cacheSet('directory', dir, ACCOUNT_TTL_SEC),
+  getGlobalItems: () => cacheGet('global_items'),
+  setGlobalItems: (items) => cacheSet('global_items', items, ACCOUNT_TTL_SEC),
 };
 
 function jsonResponse(data, status = 200) {

@@ -391,9 +391,20 @@ async function bootstrap() {
       hud.showToast('🛡️ 装备已更新', '3D 外观与属性加成已实时生效并同步至全服！');
     },
     onUseItem: (itemId) => useConsumableItem(itemId),
-    onRestock: () => {
-      hud.showToast('🎁 校园补给已到账！', '全部消耗品已补满，武器/皮肤/头饰/背饰均已就绪！');
+    onRestock: (scope) => {
+      hud.showToast(
+        scope === 'all' ? '👑 超级管理员全量补给完成！' : '🛡️ 管理员消耗品补给完成！',
+        scope === 'all' ? '全部武器、皮肤、头饰、背饰与消耗品均已就绪！' : '全部校园消耗品道具已补满！'
+      );
       scheduleCloudAccountSave();
+    },
+    onPublishGlobalItem: async (item) => {
+      if (!accountClient?.isAdmin()) return null;
+      return accountClient.publishGlobalItem(item);
+    },
+    onDeleteGlobalItem: async (itemId) => {
+      if (!accountClient?.isSuperAdmin()) return null;
+      return accountClient.deleteGlobalItem(itemId);
     },
     onCustomItemCreated: (created) => {
       hud.showToast(`🛠️ 铸造成功：${created.icon} ${created.name}`, created.slot ? '已自动装备到你的角色身上！' : '已放入背包，可随时快捷使用！');
@@ -467,14 +478,23 @@ async function bootstrap() {
   accountClient = new AccountClient({
     onAuthChange: () => {
       accountUI?.renderStatusBars();
+      inventoryUI?.setRole(accountClient.getRole());
     },
   });
 
   accountUI = new AccountUI(accountClient, {
     getCurrentSnapshot: getCurrentAccountSnapshot,
-    onLoginSuccess: (user) => applyAccountUser(user, true),
+    onLoginSuccess: (user) => {
+      inventoryUI?.setRole(user?.role || 'student');
+      applyAccountUser(user, true);
+    },
     onProfileUpdated: (user) => applyAccountUser(user, false),
+    onSelfItemGranted: (itemId, qty) => {
+      inventory.addItem(itemId, qty);
+      inventoryUI?.renderAll();
+    },
     onLogout: () => {
+      inventoryUI?.setRole('guest');
       if (inWorld) {
         hud.showToast('👋 已退出登录', '当前以游客身份继续畅游雁栖湖');
       }
@@ -732,12 +752,20 @@ async function bootstrap() {
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  // Finish loading -> restore account session (if any) & open Character Creator Studio!
+  // Finish loading -> fetch global custom items + restore account session (if any) & open Character Creator Studio!
   setProgress(100, `雁栖湖校区构建完成（共 ${trees.count} 棵植被与 ${CAMPUS_LANDMARKS.length} 处地标）`);
-  const restoredUser = await accountClient.restoreSession();
+  const [globalItems, restoredUser] = await Promise.all([
+    accountClient.fetchGlobalItems(),
+    accountClient.restoreSession(),
+  ]);
+  if (globalItems.length > 0) {
+    inventory.syncGlobalItems(globalItems, false);
+    inventoryUI.renderAll();
+  }
   if (restoredUser) {
     applyAccountUser(restoredUser, false);
   }
+  inventoryUI.setRole(accountClient.getRole());
   accountUI.renderStatusBars();
   await new Promise((r) => setTimeout(r, 280));
   const loadingEl = document.getElementById('loading-screen');

@@ -15,14 +15,15 @@ const ACCOUNTS_FILE = path.join(ACCOUNTS_DIR, 'accounts.json');
 
 function loadAccountsDb() {
   try {
-    if (!fs.existsSync(ACCOUNTS_FILE)) return { users: {}, directory: [] };
+    if (!fs.existsSync(ACCOUNTS_FILE)) return { users: {}, directory: [], globalItems: [] };
     const parsed = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8'));
     return {
       users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
       directory: Array.isArray(parsed.directory) ? parsed.directory : [],
+      globalItems: Array.isArray(parsed.globalItems) ? parsed.globalItems : [],
     };
   } catch {
-    return { users: {}, directory: [] };
+    return { users: {}, directory: [], globalItems: [] };
   }
 }
 
@@ -49,6 +50,11 @@ const localAccountStore = {
   getDirectory: async () => accountsDb.directory,
   setDirectory: async (dir) => {
     accountsDb.directory = dir;
+    saveAccountsDb(accountsDb);
+  },
+  getGlobalItems: async () => accountsDb.globalItems || [],
+  setGlobalItems: async (items) => {
+    accountsDb.globalItems = Array.isArray(items) ? items : [];
     saveAccountsDb(accountsDb);
   },
 };

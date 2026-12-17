@@ -118,11 +118,26 @@ export class InventoryManager {
     return true;
   }
 
-  restockConsumables() {
+  restockConsumablesOnly() {
     let added = 0;
     for (const item of getAllItems()) {
       if (item.category === 'consumable') {
-        const target = Math.max(3, item.starterQty || 3);
+        const target = Math.max(5, item.starterQty || 5);
+        if ((this.bag[item.id] || 0) < target) {
+          this.bag[item.id] = target;
+          added++;
+        }
+      }
+    }
+    this._emit();
+    return added;
+  }
+
+  restockAll() {
+    let added = 0;
+    for (const item of getAllItems()) {
+      if (item.category === 'consumable') {
+        const target = Math.max(8, item.starterQty || 5);
         if ((this.bag[item.id] || 0) < target) {
           this.bag[item.id] = target;
           added++;
@@ -134,6 +149,19 @@ export class InventoryManager {
     }
     this._emit();
     return added;
+  }
+
+  syncGlobalItems(items, grantToBag = false) {
+    if (!Array.isArray(items) || items.length === 0) return;
+    registerCustomItems(items);
+    if (grantToBag) {
+      for (const it of items) {
+        if (it?.id && !this.bag[it.id]) {
+          this.bag[it.id] = it.category === 'consumable' ? Math.max(3, it.starterQty || 3) : 1;
+        }
+      }
+      this._emit();
+    }
   }
 
   equip(itemId) {
