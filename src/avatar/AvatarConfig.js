@@ -169,11 +169,17 @@ const STORAGE_KEY = 'ucas_world_avatar_v1';
 export function getDefaultProfile() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-    if (saved && saved.name) return { ...AVATAR_PRESETS[0].profile, ...saved };
+    if (saved && typeof saved === 'object') {
+      return {
+        ...AVATAR_PRESETS[0].profile,
+        ...saved,
+        name: saved.name === '果壳探索者' ? '' : (saved.name || ''),
+      };
+    }
   } catch {
     // ignore storage errors
   }
-  return { ...AVATAR_PRESETS[0].profile };
+  return { ...AVATAR_PRESETS[0].profile, name: '' };
 }
 
 export function saveProfile(profile) {
@@ -186,9 +192,8 @@ export function saveProfile(profile) {
 
 export function randomProfile(keepName = '') {
   const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-  const randomNames = ['雁栖漫步者', '怀柔观星客', '国科追风人', '果壳小透明', '教一自习王', '咖啡馆常客', '长城守望者', '量子猫猫'];
   return {
-    name: keepName || pick(randomNames),
+    name: keepName,
     institute: pick(UCAS_INSTITUTES),
     body: pick(BODY_STYLES).id,
     hair: pick(HAIR_STYLES).id,

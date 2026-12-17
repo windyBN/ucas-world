@@ -136,7 +136,7 @@ export class CharacterCreatorUI {
     instSelect.innerHTML = UCAS_INSTITUTES.map((i) => `<option value="${i}">${i}</option>`).join('');
 
     nameInput.addEventListener('input', () => {
-      this.profile.name = nameInput.value.trim() || '果壳探索者';
+      this.profile.name = nameInput.value.trim();
     });
     instSelect.addEventListener('change', () => {
       this.profile.institute = instSelect.value;
@@ -152,7 +152,7 @@ export class CharacterCreatorUI {
       btn.innerHTML = `<strong>${p.title}</strong><span>${p.sub}</span>`;
       btn.addEventListener('click', () => {
         const keepName = nameInput.value.trim();
-        this.profile = { ...p.profile, name: keepName || p.profile.name };
+        this.profile = { ...p.profile, name: keepName };
         this._renderFormState();
         this._rebuildPreviewAvatar();
       });
@@ -230,7 +230,7 @@ export class CharacterCreatorUI {
     // Enter World button
     document.getElementById('btn-enter-world').addEventListener('click', () => {
       const rawName = nameInput.value.trim();
-      this.profile.name = rawName || '果壳探索者';
+      this.profile.name = rawName;
       saveProfile(this.profile);
       this.hide();
       this.onEnterWorld({ ...this.profile }, this.spawnId);
