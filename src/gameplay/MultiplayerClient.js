@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildAvatar, createSpeechBubble, updateAvatarHpBar } from '../avatar/AvatarBuilder.js';
 import { animateAvatar } from '../avatar/AvatarAnimator.js';
+import { applyEquipmentToAvatar, animateAvatarEquipment } from '../items/EquipmentRenderer.js';
 import { buildVehicleMesh } from '../vehicles/VehicleBuilder.js';
 import { getVehicleSpec } from '../vehicles/VehicleCatalog.js';
 
@@ -33,6 +34,8 @@ export class MultiplayerClient {
     this.localSpeed = 0;
     this.localSteer = 0;
     this.localHp = 100;
+    this.localMaxHp = 100;
+    this.localEquipment = {};
     this.localRidingDriverId = null;
     this.localSeatIndex = 0;
 
@@ -158,7 +161,12 @@ export class MultiplayerClient {
           r.steer = Number(msg.steer || 0);
           if (typeof msg.hp === 'number') {
             r.hp = msg.hp;
-            updateAvatarHpBar(r.avatar, r.hp, 100);
+            if (typeof msg.maxHp === 'number') r.maxHp = msg.maxHp;
+            updateAvatarHpBar(r.avatar, r.hp, r.maxHp || 100);
+          }
+          if (msg.equipment && typeof msg.equipment === 'object') {
+            r.equipment = msg.equipment;
+            applyEquipmentToAvatar(r.avatar, r.equipment);
           }
           r.ridingDriverId = msg.ridingDriverId || null;
           r.seatIndex = Number(msg.seatIndex || 0);
@@ -252,6 +260,8 @@ export class MultiplayerClient {
           speed: Number(this.localSpeed.toFixed(2)),
           steer: Number(this.localSteer.toFixed(2)),
           hp: Math.round(this.localHp),
+          maxHp: Math.round(this.localMaxHp || 100),
+          equipment: this.localEquipment || {},
           ridingDriverId: this.localRidingDriverId,
           seatIndex: this.localSeatIndex,
           sinceChatSeq: this.lastChatSeq,
@@ -302,7 +312,12 @@ export class MultiplayerClient {
             existing.steer = Number(p.steer || 0);
             if (typeof p.hp === 'number') {
               existing.hp = p.hp;
-              updateAvatarHpBar(existing.avatar, existing.hp, 100);
+              if (typeof p.maxHp === 'number') existing.maxHp = p.maxHp;
+              updateAvatarHpBar(existing.avatar, existing.hp, existing.maxHp || 100);
+            }
+            if (p.equipment && typeof p.equipment === 'object') {
+              existing.equipment = p.equipment;
+              applyEquipmentToAvatar(existing.avatar, existing.equipment);
             }
             existing.ridingDriverId = p.ridingDriverId || null;
             existing.seatIndex = Number(p.seatIndex || 0);
@@ -436,13 +451,16 @@ export class MultiplayerClient {
       speed: Number(data.speed || 0),
       steer: Number(data.steer || 0),
       hp: typeof data.hp === 'number' ? data.hp : 100,
+      maxHp: typeof data.maxHp === 'number' ? data.maxHp : 100,
+      equipment: data.equipment && typeof data.equipment === 'object' ? data.equipment : {},
       ridingDriverId: data.ridingDriverId || null,
       seatIndex: Number(data.seatIndex || 0),
       profile: data.profile || {},
       profileSig: JSON.stringify(data.profile || {}),
       lastHornTs: data.hornTs || 0,
     };
-    updateAvatarHpBar(avatar, entry.hp, 100);
+    updateAvatarHpBar(avatar, entry.hp, entry.maxHp || 100);
+    applyEquipmentToAvatar(avatar, entry.equipment);
     const initVeh = data.vehicleId || (data.bike ? 'bike' : null);
     if (initVeh) this._setRemoteVehicle(entry, initVeh);
     this.remotes.set(data.id, entry);
@@ -476,9 +494,10 @@ export class MultiplayerClient {
     avatar.userData.speechTimer = 5.5;
   }
 
-  sendMove(pos, rotY, anim, bike, vehicleId = null, speed = 0, steer = 0, hp = 100, ridingDriverId = null, seatIndex = 0) {
+  sendMove(pos, rotY, anim, bike, vehicleId = null, speed = 0, steer = 0, hp = 100, ridingDriverId = null, seatIndex = 0, maxHp = 100, equipment = null) {
     const prevVeh = this.localVehicleId;
     const prevRide = this.localRidingDriverId;
+    const prevEqSig = JSON.stringify(this.localEquipment || {});
     this.localPos = [pos.x, pos.y, pos.z];
     this.localRotY = rotY;
     this.localAnim = anim;
@@ -486,16 +505,21 @@ export class MultiplayerClient {
     this.localSpeed = speed;
     this.localSteer = steer;
     this.localHp = hp;
+    this.localMaxHp = maxHp || 100;
+    if (equipment && typeof equipment === 'object') {
+      this.localEquipment = { ...equipment };
+    }
     this.localRidingDriverId = ridingDriverId;
     this.localSeatIndex = seatIndex;
 
+    const eqChanged = JSON.stringify(this.localEquipment || {}) !== prevEqSig;
     if (this.transport === 'cloud') {
-      if (prevVeh !== vehicleId || prevRide !== ridingDriverId) this._cloudSyncNow();
+      if (prevVeh !== vehicleId || prevRide !== ridingDriverId || eqChanged) this._cloudSyncNow();
       return;
     }
 
     const now = performance.now();
-    if (!this.connected || now - this.lastSendTime < 60) return;
+    if (!this.connected || (!eqChanged && now - this.lastSendTime < 60)) return;
     this.lastSendTime = now;
     this._send({
       type: 'move',
@@ -507,6 +531,8 @@ export class MultiplayerClient {
       speed: Number(speed.toFixed(2)),
       steer: Number(steer.toFixed(2)),
       hp: Math.round(hp),
+      maxHp: Math.round(this.localMaxHp),
+      equipment: this.localEquipment,
       ridingDriverId: ridingDriverId || null,
       seatIndex: seatIndex || 0,
     });
@@ -662,6 +688,7 @@ export class MultiplayerClient {
       }
 
       animateAvatar(r.avatar, r.anim, dt, elapsed);
+      animateAvatarEquipment(r.avatar, elapsed);
     }
 
     // Second pass: seat remote passengers smoothly inside their driver's vehicle (either OUR vehicle or another remote player's!)
@@ -700,11 +727,13 @@ export class MultiplayerClient {
         );
         r.avatar.rotation.y = dYaw;
         animateAvatar(r.avatar, spec.riderPose === 'drive' ? 'drive' : 'sit', dt, elapsed);
+        animateAvatarEquipment(r.avatar, elapsed);
       } else {
         r.currentPos.lerp(r.targetPos, posLerp);
         r.avatar.scale.setScalar(1.0);
         r.avatar.position.copy(r.currentPos);
         animateAvatar(r.avatar, r.anim, dt, elapsed);
+        animateAvatarEquipment(r.avatar, elapsed);
       }
     }
   }

@@ -495,6 +495,21 @@ export function buildAvatar(profile, { showNameplate = true } = {}) {
   const leftArm = buildArm(-1);
   const rightArm = buildArm(1);
 
+  // ---------- EQUIPMENT MOUNT ANCHORS (Weapons, Headgear, Back Wings/Jetpack, Shield Aura) ----------
+  const weaponMount = new THREE.Group();
+  weaponMount.position.set(0, -0.32, 0.05);
+  rightArm.elbow.add(weaponMount);
+
+  const headgearMount = new THREE.Group();
+  head.add(headgearMount);
+
+  const backMount = new THREE.Group();
+  backMount.position.set(0, 0.29, -0.14);
+  torso.add(backMount);
+
+  const auraMount = new THREE.Group();
+  root.add(auraMount);
+
   // ---------- ARTICULATED LEGS & SNEAKERS ----------
   const buildLeg = (sx) => {
     const hip = new THREE.Group();
@@ -557,6 +572,21 @@ export function buildAvatar(profile, { showNameplate = true } = {}) {
     leftLeg,
     rightLeg,
     bike,
+    weaponMount,
+    headgearMount,
+    backMount,
+    auraMount,
+    materials: { topMat, innerShirtMat, bottomMat, accentMat, shoeMat },
+    baseColors: {
+      topColor: `#${topMat.color.getHexString()}`,
+      innerColor: `#${innerShirtMat.color.getHexString()}`,
+      bottomColor: `#${bottomMat.color.getHexString()}`,
+      accentColor: `#${accentMat.color.getHexString()}`,
+      shoeColor: `#${shoeMat.color.getHexString()}`,
+    },
+    equipment: {},
+    appliedEquipSig: '',
+    shieldMesh: null,
     nameplate,
     hpBar,
     hp: 100,
@@ -609,10 +639,13 @@ export function updateAvatarHpBar(avatar, hp, maxHp = 100) {
   const u = avatar?.userData;
   if (!u?.hpBar) return;
   const rounded = Math.round(hp);
-  if (u.hpBar.userData.lastHp === rounded) return;
+  const roundedMax = Math.max(1, Math.round(maxHp));
+  if (u.hpBar.userData.lastHp === rounded && u.hpBar.userData.lastMaxHp === roundedMax) return;
   u.hpBar.userData.lastHp = rounded;
+  u.hpBar.userData.lastMaxHp = roundedMax;
   u.hp = rounded;
+  u.maxHp = roundedMax;
   const { canvas, tex } = u.hpBar.userData;
-  drawHpBarCanvas(canvas.getContext('2d'), canvas.width, canvas.height, rounded, maxHp);
+  drawHpBarCanvas(canvas.getContext('2d'), canvas.width, canvas.height, rounded, roundedMax);
   tex.needsUpdate = true;
 }

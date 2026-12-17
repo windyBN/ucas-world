@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { animateAvatar } from '../avatar/AvatarAnimator.js';
 import { updateAvatarHpBar } from '../avatar/AvatarBuilder.js';
+import { animateAvatarEquipment } from '../items/EquipmentRenderer.js';
 import { getVehicleSpec } from '../vehicles/VehicleCatalog.js';
 import { buildVehicleMesh } from '../vehicles/VehicleBuilder.js';
 import { VehicleAudio } from '../vehicles/VehicleAudio.js';
@@ -44,6 +45,8 @@ export class PlayerController {
     // Combat, HP, Knockback, Vehicle Collisions & Multi-Passenger Co-Riding!
     this.hp = 100;
     this.maxHp = 100;
+    this.moveSpeedMul = 1.0;
+    this.damageReduction = 0;
     this.koTimer = 0;
     this.invulnTimer = 0;
     this.timeSinceDamage = 10;
@@ -173,9 +176,32 @@ export class PlayerController {
     return true;
   }
 
+  applyEquipmentStats({ maxHp = 100, moveSpeedMul = 1.0, damageReduction = 0 } = {}) {
+    const nextMax = Math.max(50, Math.round(maxHp));
+    const delta = nextMax - this.maxHp;
+    this.maxHp = nextMax;
+    if (delta > 0 && this.koTimer <= 0) {
+      this.hp = Math.min(this.maxHp, this.hp + delta);
+    } else {
+      this.hp = Math.min(this.maxHp, this.hp);
+    }
+    this.moveSpeedMul = Math.max(0.5, Number(moveSpeedMul) || 1.0);
+    this.damageReduction = Math.min(0.75, Math.max(0, Number(damageReduction) || 0));
+    updateAvatarHpBar(this.avatar, this.hp, this.maxHp);
+  }
+
+  heal(amount) {
+    if (this.koTimer > 0 || amount <= 0) return 0;
+    const prev = this.hp;
+    this.hp = Math.min(this.maxHp, this.hp + Math.round(amount));
+    updateAvatarHpBar(this.avatar, this.hp, this.maxHp);
+    return Math.round(this.hp - prev);
+  }
+
   takeDamage(amount, knockback = null, attackerName = '', kind = 'punch') {
     if (this.koTimer > 0 || this.invulnTimer > 0) return false;
-    const dmg = Math.max(1, Math.round(amount));
+    const mitigated = amount * (1 - (this.damageReduction || 0));
+    const dmg = Math.max(1, Math.round(mitigated));
     this.hp = Math.max(0, this.hp - dmg);
     this.timeSinceDamage = 0;
     this.cameraShake = Math.min(0.65, this.cameraShake + (kind === 'vehicle' ? 0.55 : 0.28));
@@ -491,6 +517,7 @@ export class PlayerController {
       }
       this._syncAvatarToVehicle();
       animateAvatar(this.avatar, this.currentAnim, dt, elapsed);
+      animateAvatarEquipment(this.avatar, elapsed);
       // Camera follows the driver's vehicle smoothly
       const pivot = new THREE.Vector3(this.position.x, this.position.y + 1.45, this.position.z);
       const dist = Math.max(this.camDist, this.ridingSpec.camDist);
@@ -606,7 +633,7 @@ export class PlayerController {
       if (isMoving) {
         this.activeEmote = null;
         moveDir.normalize();
-        const baseSpeed = sprint ? 12.0 : 6.0;
+        const baseSpeed = (sprint ? 12.0 : 6.0) * (this.moveSpeedMul || 1.0);
         const nextX = this.position.x + moveDir.x * baseSpeed * dt;
         const nextZ = this.position.z + moveDir.z * baseSpeed * dt;
         const resolved = this.physics.resolveHorizontal(nextX, nextZ, this.position.y);

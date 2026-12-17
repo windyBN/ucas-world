@@ -164,6 +164,8 @@ export async function POST(request) {
       speed: typeof body.speed === 'number' ? body.speed : (prevPlayer?.speed || 0),
       steer: typeof body.steer === 'number' ? body.steer : (prevPlayer?.steer || 0),
       hp: typeof body.hp === 'number' ? body.hp : (prevPlayer?.hp ?? 100),
+      maxHp: typeof body.maxHp === 'number' ? body.maxHp : (prevPlayer?.maxHp ?? 100),
+      equipment: body.equipment && typeof body.equipment === 'object' ? body.equipment : (prevPlayer?.equipment || {}),
       ridingDriverId: body.ridingDriverId !== undefined ? (body.ridingDriverId || null) : (prevPlayer?.ridingDriverId || null),
       seatIndex: typeof body.seatIndex === 'number' ? body.seatIndex : (prevPlayer?.seatIndex || 0),
       emote: body.emote || prevPlayer?.emote || null,

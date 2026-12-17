@@ -16,10 +16,13 @@ import { WildlifeManager } from './gameplay/WildlifeManager.js';
 import { CombatEffects } from './gameplay/CombatEffects.js';
 import { MultiplayerClient } from './gameplay/MultiplayerClient.js';
 import { AccountClient } from './gameplay/AccountClient.js';
+import { InventoryManager } from './items/InventoryManager.js';
+import { applyEquipmentToAvatar, setAvatarShieldVisual } from './items/EquipmentRenderer.js';
 import { getVehicleSpec } from './vehicles/VehicleCatalog.js';
 import { CharacterCreatorUI } from './ui/CharacterCreatorUI.js';
 import { HudUI } from './ui/HudUI.js';
 import { AccountUI } from './ui/AccountUI.js';
+import { InventoryUI } from './ui/InventoryUI.js';
 import { MinimapRenderer } from './ui/MinimapRenderer.js';
 
 const setProgress = (pct, msg) => {
@@ -149,6 +152,12 @@ async function bootstrap() {
     playerAvatar = buildAvatar(profile, { showNameplate: true });
     scene.add(playerAvatar);
     controller.setAvatar(playerAvatar);
+    if (inventory) {
+      applyEquipmentToAvatar(playerAvatar, inventory.getEquipment());
+      const eqStats = inventory.getComputedStats();
+      controller.applyEquipmentStats(eqStats);
+      setAvatarShieldVisual(playerAvatar, eqStats.shieldActive);
+    }
 
     if (!keepPos) {
       const lm = CAMPUS_LANDMARKS.find((l) => l.id === spawnLandmarkId) || CAMPUS_LANDMARKS[0];
@@ -311,6 +320,88 @@ async function bootstrap() {
   const initCatStats = cats.getCatStats();
   hud.updateCatBadge(initCatStats.discoveredCount, initCatStats.totalCats);
 
+  // ================= UCAS INVENTORY, EQUIPMENT & CUSTOM ITEM FORGE =================
+  let inventory = null;
+  let inventoryUI = null;
+
+  const syncEquipmentVisualAndStats = () => {
+    if (!inventory) return;
+    const eq = inventory.getEquipment();
+    const st = inventory.getComputedStats();
+    if (playerAvatar) {
+      applyEquipmentToAvatar(playerAvatar, eq);
+      setAvatarShieldVisual(playerAvatar, st.shieldActive);
+    }
+    controller.applyEquipmentStats(st);
+    hud.updateHp(controller.hp, controller.maxHp);
+    inventoryUI?.renderHudBuffs();
+    scheduleCloudAccountSave();
+  };
+
+  function useConsumableItem(itemId) {
+    if (!inventory) return;
+    const res = inventory.useConsumable(itemId);
+    if (!res) return;
+    const { item, effect, messages } = res;
+    const descParts = [...messages];
+
+    if (effect?.heal > 0) {
+      const gained = controller.heal(effect.heal);
+      hud.updateHp(controller.hp, controller.maxHp);
+      combatFx.spawnDamagePopup(controller.position, `+${gained > 0 ? gained : effect.heal} HP`, '#4ade80');
+      combatFx.spawnImpactBurst(controller.position, '#4ade80', 10);
+      descParts.unshift(`💚 恢复 ${gained > 0 ? gained : effect.heal} 点生命`);
+    }
+
+    if (effect?.catTreat) {
+      const nearCat = cats.getNearestCat(controller.position, 8.5);
+      if (nearCat) {
+        petSpecificCat(nearCat.id, true);
+        descParts.push(`🐱 ${nearCat.name} 开心得直打呼噜！`);
+      }
+    }
+
+    if (effect?.firework) {
+      const skyPos = controller.position.clone().add(new THREE.Vector3(0, 5.2, 0));
+      const fwColors = ['#f43f5e', '#fbbf24', '#38bdf8', '#a855f7', '#4ade80'];
+      fwColors.forEach((col, i) => {
+        const offset = new THREE.Vector3(
+          Math.cos(i * 1.25) * 1.6,
+          (i % 2) * 0.9,
+          Math.sin(i * 1.25) * 1.6
+        );
+        combatFx.spawnImpactBurst(skyPos.clone().add(offset), col, 16);
+      });
+      combatFx.spawnDamagePopup(skyPos, '🎆 雁栖星夜!', '#fde047');
+      descParts.push('🎆 头顶绽放雁栖湖绚丽烟花！');
+    }
+
+    syncEquipmentVisualAndStats();
+    inventoryUI?.renderAll();
+    hud.showToast(`${item.icon} 使用了「${item.name}」`, descParts.join(' · ') || '道具已生效！');
+  }
+
+  inventory = new InventoryManager(() => {
+    inventoryUI?.renderQuickBar();
+  });
+
+  inventoryUI = new InventoryUI(inventory, {
+    onEquipmentChange: () => {
+      syncEquipmentVisualAndStats();
+      hud.showToast('🛡️ 装备已更新', '3D 外观与属性加成已实时生效并同步至全服！');
+    },
+    onUseItem: (itemId) => useConsumableItem(itemId),
+    onRestock: () => {
+      hud.showToast('🎁 校园补给已到账！', '全部消耗品已补满，武器/皮肤/头饰/背饰均已就绪！');
+      scheduleCloudAccountSave();
+    },
+    onCustomItemCreated: (created) => {
+      hud.showToast(`🛠️ 铸造成功：${created.icon} ${created.name}`, created.slot ? '已自动装备到你的角色身上！' : '已放入背包，可随时快捷使用！');
+    },
+  });
+
+  document.getElementById('btn-inv-dock')?.addEventListener('click', () => inventoryUI.toggle());
+
   // ================= UCAS ACCOUNT MANAGEMENT & CLOUD SAVE SYNC =================
   const getCurrentAccountSnapshot = () => {
     const activeProf = creator.visible ? { ...creator.profile } : { ...playerProfile };
@@ -321,6 +412,7 @@ async function bootstrap() {
         cats: cats.exportState(),
         favoriteVehicle: controller.activeVehicleId || null,
         stats: { ...accountStats },
+        inventory: inventory.exportState(),
       },
     };
   };
@@ -332,6 +424,11 @@ async function bootstrap() {
       cats.importState(user.saveData.cats);
       const st = cats.getCatStats();
       hud.updateCatBadge(st.discoveredCount, st.totalCats);
+    }
+    if (user.saveData?.inventory) {
+      inventory.importState(user.saveData.inventory);
+      inventoryUI?.renderAll();
+      syncEquipmentVisualAndStats();
     }
     if (user.saveData?.stats) {
       accountStats.hitsDealt = Math.max(accountStats.hitsDealt, Number(user.saveData.stats.hitsDealt || 0));
@@ -426,30 +523,32 @@ async function bootstrap() {
     if (!controller.performAttack()) return;
     combatFx.playPunchSound();
 
+    const cStats = inventory.getComputedStats();
     const fwdX = Math.sin(controller.facingYaw);
     const fwdZ = Math.cos(controller.facingYaw);
     const hitPoint = new THREE.Vector3(
-      controller.position.x + fwdX * 1.35,
+      controller.position.x + fwdX * 1.45,
       controller.position.y,
-      controller.position.z + fwdZ * 1.35
+      controller.position.z + fwdZ * 1.45
     );
-    combatFx.spawnImpactBurst(hitPoint, '#ffe082', 6);
+    combatFx.spawnImpactBurst(hitPoint, cStats.weaponColor || '#ffe082', 8);
 
-    // 1. Check PvP hits against all online remote players within 3.3m!
+    // 1. Check PvP hits against all online remote players within weapon range!
     let hitAny = false;
     for (const r of mp.remotes.values()) {
       if (r.ridingDriverId && r.ridingDriverId === mp.myId) continue;
       const dx = r.currentPos.x - controller.position.x;
       const dz = r.currentPos.z - controller.position.z;
       const dist = Math.hypot(dx, dz);
-      if (dist <= 3.3) {
+      if (dist <= cStats.attackRange) {
         const nx = dist > 0.01 ? dx / dist : fwdX;
         const nz = dist > 0.01 ? dz / dist : fwdZ;
-        const dmg = 16;
-        mp.sendHit(r.id, dmg, [nx * 8.5, 4.2, nz * 8.5], 'punch');
-        combatFx.spawnImpactBurst(r.currentPos, '#ff6b6b', 12);
-        combatFx.spawnDamagePopup(r.currentPos, `-${dmg}`, '#ff6b6b');
-        hud.showToast(`👊 命中 ${r.profile?.name || '同学'}！`, `造成 ${dmg} 点普通攻击伤害并击退对方！`);
+        const dmg = cStats.attackDamage;
+        const kb = cStats.knockbackMul;
+        mp.sendHit(r.id, dmg, [nx * 8.5 * kb, 4.2 * Math.min(1.5, kb), nz * 8.5 * kb], 'punch');
+        combatFx.spawnImpactBurst(r.currentPos, cStats.weaponColor || '#ff6b6b', 14);
+        combatFx.spawnDamagePopup(r.currentPos, `-${dmg}`, cStats.weaponColor || '#ff6b6b');
+        hud.showToast(`⚔️ 命中 ${r.profile?.name || '同学'}！`, `造成 ${dmg} 点攻击伤害并击退对方！`);
         accountStats.hitsDealt += 1;
         scheduleCloudAccountSave();
         hitAny = true;
@@ -458,10 +557,10 @@ async function bootstrap() {
 
     // 2. Playful local feedback against nearby NPCs or wild boars!
     if (!hitAny) {
-      const nearNpc = npcs.getNearestNpc(controller.position, 3.0);
+      const nearNpc = npcs.getNearestNpc(controller.position, Math.max(3.0, cStats.attackRange));
       if (nearNpc) {
-        combatFx.spawnImpactBurst(nearNpc.avatar.position, '#ffd166', 8);
-        combatFx.spawnDamagePopup(nearNpc.avatar.position, '-15', '#ffd166');
+        combatFx.spawnImpactBurst(nearNpc.avatar.position, cStats.weaponColor || '#ffd166', 10);
+        combatFx.spawnDamagePopup(nearNpc.avatar.position, `-${cStats.attackDamage}`, cStats.weaponColor || '#ffd166');
         mp.showBubbleOnAvatar(nearNpc.avatar, '哎呀！同学手下留情呀~');
       } else {
         const nearWild = wildlife.getNearestWildlife(controller.position, 3.6);
@@ -507,7 +606,14 @@ async function bootstrap() {
       const info = wildlife.observeAnimal(currentInteractTarget.animal);
       if (info) hud.showToast(info.title, info.desc);
     } else if (currentInteractTarget.type === 'landmark') {
+      const wasNew = !hud.collectedStamps.has(currentInteractTarget.landmark.id);
       hud.collectStamp(currentInteractTarget.landmark);
+      if (wasNew) {
+        inventory.addItem('item_coffee', 1);
+        inventory.addItem('item_firework', 1);
+        inventoryUI.renderQuickBar();
+        hud.addSystemMessage(`🎁 首次打卡「${currentInteractTarget.landmark.name}」奖励：☕ 冰美式 ×1、🎆 雁栖礼花 ×1 已放入背包！`);
+      }
       controller.triggerEmote('cheer');
       mp.sendEmote('cheer');
       scheduleCloudAccountSave();
@@ -522,7 +628,7 @@ async function bootstrap() {
     downPos = { x: e.clientX, y: e.clientY };
   });
   canvas.addEventListener('pointerup', (e) => {
-    if (!inWorld || creator.visible || hud.isModalOpen() || accountUI.isOpen()) return;
+    if (!inWorld || creator.visible || hud.isModalOpen() || accountUI.isOpen() || inventoryUI.isOpen()) return;
     if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 7) return; // Ignore camera drag
     pointerNdc.x = (e.clientX / window.innerWidth) * 2 - 1;
     pointerNdc.y = -(e.clientY / window.innerHeight) * 2 + 1;
@@ -541,15 +647,27 @@ async function bootstrap() {
 
   // Global keyboard shortcuts inside the world
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Escape' && accountUI.isOpen()) {
-      accountUI.close();
-      return;
+    if (e.code === 'Escape') {
+      if (accountUI.isOpen()) {
+        accountUI.close();
+        return;
+      }
+      if (inventoryUI.isOpen()) {
+        inventoryUI.close();
+        return;
+      }
     }
     if (!inWorld || creator.visible || accountUI.isOpen()) return;
     const inInput =
       document.activeElement?.tagName === 'INPUT' ||
       document.activeElement?.tagName === 'TEXTAREA' ||
       document.activeElement?.tagName === 'SELECT';
+
+    if (e.code === 'KeyI' && !inInput) {
+      inventoryUI.toggle();
+      return;
+    }
+    if (inventoryUI.isOpen()) return;
 
     if (e.code === 'Enter' && !inInput) {
       e.preventDefault();
@@ -601,6 +719,10 @@ async function bootstrap() {
       hud.handlers.onEmote('sit');
     } else if (e.code === 'Digit4') {
       hud.handlers.onEmote('dance');
+    } else if (['Digit5', 'Digit6', 'Digit7', 'Digit8'].includes(e.code)) {
+      const idx = Number(e.code.slice(5)) - 5;
+      const quick = inventory.getQuickConsumables(4);
+      if (quick[idx]) useConsumableItem(quick[idx].item.id);
     }
   });
 
@@ -675,8 +797,17 @@ async function bootstrap() {
         }
       }
 
-      // Disable character WASD while Account Modal or any HUD Modal is open
-      controller.inputEnabled = !accountUI.isOpen() && !hud.isModalOpen();
+      // Disable character WASD while Account/Inventory or any HUD Modal is open
+      controller.inputEnabled = !accountUI.isOpen() && !inventoryUI.isOpen() && !hud.isModalOpen();
+
+      // Tick active item buffs (speed / damage / shield) & update HUD buff pills
+      const buffExpired = inventory.updateBuffs(dt);
+      if (buffExpired) {
+        syncEquipmentVisualAndStats();
+      }
+      if (Math.floor(elapsed * 2) !== Math.floor((elapsed - dt) * 2)) {
+        inventoryUI.renderHudBuffs();
+      }
 
       controller.update(dt, elapsed);
       npcs.update(dt, elapsed, controller.position);
@@ -747,7 +878,9 @@ async function bootstrap() {
         controller.vehicleSteer,
         controller.hp,
         controller.ridingDriverId,
-        controller.ridingSeatIndex
+        controller.ridingSeatIndex,
+        controller.maxHp,
+        inventory.getEquipment()
       );
       hud.updateHp(controller.hp, controller.maxHp);
 

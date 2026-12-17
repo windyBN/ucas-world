@@ -263,6 +263,8 @@ wss.on('connection', (ws, req) => {
         speed: 0,
         steer: 0,
         hp: typeof msg.hp === 'number' ? msg.hp : 100,
+        maxHp: typeof msg.maxHp === 'number' ? msg.maxHp : 100,
+        equipment: msg.equipment && typeof msg.equipment === 'object' ? msg.equipment : {},
         ridingDriverId: msg.ridingDriverId || null,
         seatIndex: Number(msg.seatIndex || 0),
       };
@@ -276,6 +278,10 @@ wss.on('connection', (ws, req) => {
       entry.state.speed = Number(msg.speed || 0);
       entry.state.steer = Number(msg.steer || 0);
       entry.state.hp = typeof msg.hp === 'number' ? msg.hp : (entry.state.hp ?? 100);
+      entry.state.maxHp = typeof msg.maxHp === 'number' ? msg.maxHp : (entry.state.maxHp ?? 100);
+      if (msg.equipment && typeof msg.equipment === 'object') {
+        entry.state.equipment = msg.equipment;
+      }
       entry.state.ridingDriverId = msg.ridingDriverId || null;
       entry.state.seatIndex = Number(msg.seatIndex || 0);
       broadcast(
@@ -290,6 +296,8 @@ wss.on('connection', (ws, req) => {
           speed: entry.state.speed,
           steer: entry.state.steer,
           hp: entry.state.hp,
+          maxHp: entry.state.maxHp,
+          equipment: entry.state.equipment || {},
           ridingDriverId: entry.state.ridingDriverId,
           seatIndex: entry.state.seatIndex,
         },
