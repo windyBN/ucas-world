@@ -557,6 +557,25 @@ async function bootstrap() {
     }
   }
 
+  const aimLockBtn = document.getElementById('btn-aim-lock');
+  let aimCrosshairOn = false;
+
+  function setAimCrosshairState(active, syncPointerLock = false) {
+    aimCrosshairOn = Boolean(active) && currentRealm === 'upside_down';
+    crosshairEl?.classList.toggle('hidden', !aimCrosshairOn);
+    if (aimLockBtn) {
+      aimLockBtn.classList.toggle('accent', aimCrosshairOn);
+      aimLockBtn.textContent = aimCrosshairOn ? '🎯 取消准星 C' : '🎯 开启准星 C';
+    }
+    if (syncPointerLock) {
+      if (aimCrosshairOn) {
+        if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
+      } else if (document.pointerLockElement === canvas) {
+        document.exitPointerLock?.();
+      }
+    }
+  }
+
   function enterRealm(realm, silentToast = false) {
     const isUpside = realm === 'upside_down';
     currentRealm = isUpside ? 'upside_down' : 'surface';
@@ -579,7 +598,7 @@ async function bootstrap() {
     for (const c of wildlife.groundCrows) c.mesh.visible = !isUpside;
     for (const c of wildlife.skyCrows) c.mesh.visible = !isUpside;
 
-    crosshairEl?.classList.toggle('hidden', !isUpside);
+    setAimCrosshairState(false, true);
     waveHudEl?.classList.toggle('hidden', !isUpside);
     weaponHudEl?.classList.toggle('hidden', !isUpside);
     document.getElementById('hud')?.classList.toggle('in-upside-down', isUpside);
@@ -625,9 +644,16 @@ async function bootstrap() {
   controller.onPrimaryFireEnd = () => {
     firingHeld = false;
   };
+  controller.onPointerLockChange = (locked) => {
+    if (currentRealm === 'upside_down') {
+      setAimCrosshairState(locked, false);
+    } else if (aimCrosshairOn) {
+      setAimCrosshairState(false, false);
+    }
+  };
   controller.onCombatKo = ({ attackerName }) => {
     firingHeld = false;
-    if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+    setAimCrosshairState(false, true);
     const ws = zombies.getHudState();
     document.getElementById('go-cause').textContent = `遭到 ${attackerName || '尸潮'} 致命攻击，防线已被突破！`;
     document.getElementById('go-wave').textContent = String(ws.wave);
@@ -659,8 +685,10 @@ async function bootstrap() {
   document.getElementById('btn-gun-reload')?.addEventListener('click', () => {
     if (shooting.startReload()) renderWeaponHud();
   });
-  document.getElementById('btn-aim-lock')?.addEventListener('click', () => {
-    controller.requestAimLock();
+  aimLockBtn?.addEventListener('click', () => {
+    if (currentRealm === 'upside_down' && !controller.droneMode) {
+      setAimCrosshairState(!aimCrosshairOn, true);
+    }
   });
   document.getElementById('btn-grenade-throw')?.addEventListener('click', () => {
     if (currentRealm === 'upside_down' && shooting.throwGrenade(controller.position, controller.camYaw, controller.camPitch)) {
@@ -1037,7 +1065,7 @@ async function bootstrap() {
       }
     } else if (e.code === 'KeyC') {
       if (currentRealm === 'upside_down' && !controller.droneMode) {
-        controller.requestAimLock();
+        setAimCrosshairState(!aimCrosshairOn, true);
       }
     } else if (e.code === 'KeyH') {
       hud.handlers.onHonkHorn();

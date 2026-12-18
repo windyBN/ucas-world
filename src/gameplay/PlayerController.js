@@ -66,6 +66,7 @@ export class PlayerController {
     this.onVehicleWallCrash = null;
     this.onPrimaryFireStart = null;
     this.onPrimaryFireEnd = null;
+    this.onPointerLockChange = null;
 
     this.combatMode = false;
     this.pointerLocked = false;
@@ -433,6 +434,7 @@ export class PlayerController {
 
     document.addEventListener('pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.domElement;
+      this.onPointerLockChange?.(this.pointerLocked);
     });
 
     this.domElement.addEventListener('contextmenu', (e) => {
