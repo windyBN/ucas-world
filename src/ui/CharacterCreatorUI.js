@@ -22,6 +22,7 @@ export class CharacterCreatorUI {
   constructor(initialProfile, onEnterWorld) {
     this.profile = { ...initialProfile };
     this.spawnId = 'west-gate';
+    this.realm = 'surface'; // 'surface' | 'upside_down'
     this.onEnterWorld = onEnterWorld;
     this.pose = 'idle';
     this.visible = false;
@@ -227,13 +228,21 @@ export class CharacterCreatorUI {
     bindPills('opt-accessory', ACCESSORIES, 'accessory');
     bindPills('opt-spawn', SPAWN_PRESETS, '_spawn');
 
+    // Dual-Realm Selector (表界 Surface Campus vs 里界 Upside-Down Left 4 Dead!)
+    document.querySelectorAll('#opt-realm .realm-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        this.realm = card.dataset.realm === 'upside_down' ? 'upside_down' : 'surface';
+        this._renderFormState();
+      });
+    });
+
     // Enter World button
     document.getElementById('btn-enter-world').addEventListener('click', () => {
       const rawName = nameInput.value.trim();
       this.profile.name = rawName;
       saveProfile(this.profile);
       this.hide();
-      this.onEnterWorld({ ...this.profile }, this.spawnId);
+      this.onEnterWorld({ ...this.profile }, this.spawnId, this.realm);
     });
   }
 
@@ -257,6 +266,19 @@ export class CharacterCreatorUI {
     markActive('opt-bottom-color', this.profile.bottomColor);
     markActive('opt-accessory', this.profile.accessory);
     markActive('opt-spawn', this.spawnId);
+
+    document.querySelectorAll('#opt-realm .realm-card').forEach((card) => {
+      card.classList.toggle('active', card.dataset.realm === this.realm);
+    });
+    const ctaBtn = document.getElementById('btn-enter-world');
+    if (ctaBtn) {
+      ctaBtn.classList.toggle('upside-down-cta', this.realm === 'upside_down');
+      const labelSpan = ctaBtn.querySelector('span');
+      if (labelSpan) {
+        labelSpan.textContent =
+          this.realm === 'upside_down' ? '☣️ 踏入里界 · 开启雁栖求生之路' : '☀️ 进入表界 · 雁栖湖大世界';
+      }
+    }
   }
 
   show(currentProfile) {

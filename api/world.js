@@ -166,6 +166,8 @@ export async function POST(request) {
       hp: typeof body.hp === 'number' ? body.hp : (prevPlayer?.hp ?? 100),
       maxHp: typeof body.maxHp === 'number' ? body.maxHp : (prevPlayer?.maxHp ?? 100),
       equipment: body.equipment && typeof body.equipment === 'object' ? body.equipment : (prevPlayer?.equipment || {}),
+      realm: body.realm === 'upside_down' ? 'upside_down' : (body.realm === 'surface' ? 'surface' : (prevPlayer?.realm || 'surface')),
+      gunId: body.gunId !== undefined ? (body.gunId || null) : (prevPlayer?.gunId || null),
       ridingDriverId: body.ridingDriverId !== undefined ? (body.ridingDriverId || null) : (prevPlayer?.ridingDriverId || null),
       seatIndex: typeof body.seatIndex === 'number' ? body.seatIndex : (prevPlayer?.seatIndex || 0),
       emote: body.emote || prevPlayer?.emote || null,

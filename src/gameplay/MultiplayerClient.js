@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildAvatar, createSpeechBubble, updateAvatarHpBar } from '../avatar/AvatarBuilder.js';
 import { animateAvatar } from '../avatar/AvatarAnimator.js';
 import { applyEquipmentToAvatar, animateAvatarEquipment } from '../items/EquipmentRenderer.js';
+import { applyGunToAvatar } from '../upside_down/GunRenderer.js';
 import { buildVehicleMesh } from '../vehicles/VehicleBuilder.js';
 import { getVehicleSpec } from '../vehicles/VehicleCatalog.js';
 
@@ -36,6 +37,8 @@ export class MultiplayerClient {
     this.localHp = 100;
     this.localMaxHp = 100;
     this.localEquipment = {};
+    this.localRealm = 'surface';
+    this.localGunId = null;
     this.localRidingDriverId = null;
     this.localSeatIndex = 0;
 
@@ -166,7 +169,15 @@ export class MultiplayerClient {
           }
           if (msg.equipment && typeof msg.equipment === 'object') {
             r.equipment = msg.equipment;
-            applyEquipmentToAvatar(r.avatar, r.equipment);
+            if (r.realm !== 'upside_down') applyEquipmentToAvatar(r.avatar, r.equipment);
+          }
+          r.realm = msg.realm === 'upside_down' ? 'upside_down' : 'surface';
+          r.gunId = msg.gunId || null;
+          if (r.realm === 'upside_down' && r.gunId) {
+            applyGunToAvatar(r.avatar, r.gunId);
+          } else {
+            applyGunToAvatar(r.avatar, null);
+            applyEquipmentToAvatar(r.avatar, r.equipment || {});
           }
           r.ridingDriverId = msg.ridingDriverId || null;
           r.seatIndex = Number(msg.seatIndex || 0);
@@ -262,6 +273,8 @@ export class MultiplayerClient {
           hp: Math.round(this.localHp),
           maxHp: Math.round(this.localMaxHp || 100),
           equipment: this.localEquipment || {},
+          realm: this.localRealm || 'surface',
+          gunId: this.localGunId || null,
           ridingDriverId: this.localRidingDriverId,
           seatIndex: this.localSeatIndex,
           sinceChatSeq: this.lastChatSeq,
@@ -317,7 +330,15 @@ export class MultiplayerClient {
             }
             if (p.equipment && typeof p.equipment === 'object') {
               existing.equipment = p.equipment;
-              applyEquipmentToAvatar(existing.avatar, existing.equipment);
+              if (existing.realm !== 'upside_down') applyEquipmentToAvatar(existing.avatar, existing.equipment);
+            }
+            existing.realm = p.realm === 'upside_down' ? 'upside_down' : 'surface';
+            existing.gunId = p.gunId || null;
+            if (existing.realm === 'upside_down' && existing.gunId) {
+              applyGunToAvatar(existing.avatar, existing.gunId);
+            } else {
+              applyGunToAvatar(existing.avatar, null);
+              applyEquipmentToAvatar(existing.avatar, existing.equipment || {});
             }
             existing.ridingDriverId = p.ridingDriverId || null;
             existing.seatIndex = Number(p.seatIndex || 0);
@@ -453,6 +474,8 @@ export class MultiplayerClient {
       hp: typeof data.hp === 'number' ? data.hp : 100,
       maxHp: typeof data.maxHp === 'number' ? data.maxHp : 100,
       equipment: data.equipment && typeof data.equipment === 'object' ? data.equipment : {},
+      realm: data.realm === 'upside_down' ? 'upside_down' : 'surface',
+      gunId: data.gunId || null,
       ridingDriverId: data.ridingDriverId || null,
       seatIndex: Number(data.seatIndex || 0),
       profile: data.profile || {},
@@ -461,6 +484,9 @@ export class MultiplayerClient {
     };
     updateAvatarHpBar(avatar, entry.hp, entry.maxHp || 100);
     applyEquipmentToAvatar(avatar, entry.equipment);
+    if (entry.realm === 'upside_down' && entry.gunId) {
+      applyGunToAvatar(avatar, entry.gunId);
+    }
     const initVeh = data.vehicleId || (data.bike ? 'bike' : null);
     if (initVeh) this._setRemoteVehicle(entry, initVeh);
     this.remotes.set(data.id, entry);
@@ -494,10 +520,12 @@ export class MultiplayerClient {
     avatar.userData.speechTimer = 5.5;
   }
 
-  sendMove(pos, rotY, anim, bike, vehicleId = null, speed = 0, steer = 0, hp = 100, ridingDriverId = null, seatIndex = 0, maxHp = 100, equipment = null) {
+  sendMove(pos, rotY, anim, bike, vehicleId = null, speed = 0, steer = 0, hp = 100, ridingDriverId = null, seatIndex = 0, maxHp = 100, equipment = null, realm = 'surface', gunId = null) {
     const prevVeh = this.localVehicleId;
     const prevRide = this.localRidingDriverId;
     const prevEqSig = JSON.stringify(this.localEquipment || {});
+    const prevRealm = this.localRealm;
+    const prevGun = this.localGunId;
     this.localPos = [pos.x, pos.y, pos.z];
     this.localRotY = rotY;
     this.localAnim = anim;
@@ -506,13 +534,15 @@ export class MultiplayerClient {
     this.localSteer = steer;
     this.localHp = hp;
     this.localMaxHp = maxHp || 100;
+    this.localRealm = realm === 'upside_down' ? 'upside_down' : 'surface';
+    this.localGunId = gunId || null;
     if (equipment && typeof equipment === 'object') {
       this.localEquipment = { ...equipment };
     }
     this.localRidingDriverId = ridingDriverId;
     this.localSeatIndex = seatIndex;
 
-    const eqChanged = JSON.stringify(this.localEquipment || {}) !== prevEqSig;
+    const eqChanged = JSON.stringify(this.localEquipment || {}) !== prevEqSig || prevRealm !== this.localRealm || prevGun !== this.localGunId;
     if (this.transport === 'cloud') {
       if (prevVeh !== vehicleId || prevRide !== ridingDriverId || eqChanged) this._cloudSyncNow();
       return;
@@ -533,6 +563,8 @@ export class MultiplayerClient {
       hp: Math.round(hp),
       maxHp: Math.round(this.localMaxHp),
       equipment: this.localEquipment,
+      realm: this.localRealm,
+      gunId: this.localGunId,
       ridingDriverId: ridingDriverId || null,
       seatIndex: seatIndex || 0,
     });
@@ -648,6 +680,9 @@ export class MultiplayerClient {
     const posLerp = this.transport === 'cloud' ? Math.min(1, dt * 6.5) : Math.min(1, dt * 11);
     // First pass: update drivers & on-foot players
     for (const r of this.remotes.values()) {
+      const sameRealm = (r.realm || 'surface') === this.localRealm;
+      r.avatar.visible = sameRealm;
+      if (r.vehicleMesh) r.vehicleMesh.visible = sameRealm;
       if (r.ridingDriverId) continue;
       r.currentPos.lerp(r.targetPos, posLerp);
       let diff = r.targetYaw - r.currentYaw;

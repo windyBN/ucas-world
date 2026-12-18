@@ -7,6 +7,7 @@ export class SkyAtmosphere {
     this.renderer = renderer;
     this.materials = materials;
     this.timeOfDay = 10.8; // Hours 0..24
+    this.realm = 'surface'; // 'surface' | 'upside_down'
     this.pmrem = new THREE.PMREMGenerator(renderer);
     this.pmrem.compileEquirectangularShader();
     this.envTarget = null;
@@ -146,9 +147,59 @@ export class SkyAtmosphere {
     }
   }
 
+  setRealm(realm) {
+    this.realm = realm === 'upside_down' ? 'upside_down' : 'surface';
+    this.setTimeOfDay(this.timeOfDay, true);
+  }
+
   setTimeOfDay(hours, forceEnv = false) {
     this.timeOfDay = hours;
     const u = this.sky.material.uniforms;
+
+    if (this.realm === 'upside_down') {
+      // Left 4 Dead Upside-Down Blood-Eclipse Apocalypse Atmosphere!
+      const elev = -0.14;
+      const phi = Math.PI / 2 - elev;
+      this.sunVec.setFromSphericalCoords(1, phi, -0.75);
+      u.sunPosition.value.copy(this.sunVec);
+      u.turbidity.value = 10.0;
+      u.rayleigh.value = 4.0;
+      u.mieCoefficient.value = 0.024;
+      u.mieDirectionalG.value = 0.86;
+
+      this.sunLight.color.set('#ff8b78');
+      this.sunLight.intensity = 0.95;
+
+      this.hemiLight.color.set('#4a2a38');
+      this.hemiLight.groundColor.set('#181216');
+      this.hemiLight.intensity = 0.58;
+
+      this.fog.color.set('#1c0d12');
+      this.fog.density = 0.0052;
+
+      this.renderer.toneMappingExposure = 0.88;
+      this.scene.environmentIntensity = 0.32;
+
+      this.stars.material.opacity = 0.65;
+      this.cloudMat.color.set('#2b1a20');
+      this.cloudMat.opacity = 0.78;
+
+      for (const m of this.materials.nightWindowMats) {
+        m.emissiveIntensity = 1.45;
+      }
+      this.materials.lampGlow.emissiveIntensity = 3.2;
+      this.materials.beaconGlow.emissiveIntensity = 4.0;
+      this.materials.liveClock.material.emissiveIntensity = 2.1;
+      if (this.materials.nightSignMats) {
+        for (const sm of this.materials.nightSignMats) {
+          sm.emissiveIntensity = sm.userData.nightMax || 2.4;
+        }
+      }
+      for (const nl of this.nightLights) {
+        nl.intensity = nl.userData.maxInt * 1.15;
+      }
+      return;
+    }
 
     // Sun angle from 6:00 sunrise to 18:30 sunset
     const dayPhase = (hours - 6.0) / 12.5; // 0 = sunrise, 0.5 = noon, 1.0 = sunset

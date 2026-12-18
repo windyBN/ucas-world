@@ -62,7 +62,14 @@ export class PlayerController {
 
     this.onDamageTaken = null;
     this.onRespawn = null;
+    this.onCombatKo = null;
     this.onVehicleWallCrash = null;
+    this.onPrimaryFireStart = null;
+    this.onPrimaryFireEnd = null;
+
+    this.combatMode = false;
+    this.pointerLocked = false;
+    this.firingMouse = false;
 
     this.droneMode = false;
     this.dronePos = new THREE.Vector3(-24, 24, 95);
@@ -232,11 +239,29 @@ export class PlayerController {
     if (ko) {
       if (this.activeVehicleId) this.dismountVehicle();
       if (this.ridingDriverId) this.leavePassenger();
-      this.koTimer = 3.0;
       this.activeEmote = null;
+      if (this.combatMode && this.onCombatKo) {
+        this.koTimer = 9999; // Held until player chooses Respawn or Return to Surface
+        this.onCombatKo({ attackerName, kind });
+      } else {
+        this.koTimer = 3.0;
+      }
     }
 
     this.onDamageTaken?.({ damage: dmg, hp: this.hp, maxHp: this.maxHp, attackerName, kind, ko });
+    return true;
+  }
+
+  faceCameraDirection() {
+    this.facingYaw = this.camYaw;
+  }
+
+  requestAimLock() {
+    if (document.pointerLockElement === this.domElement) {
+      document.exitPointerLock?.();
+      return false;
+    }
+    this.domElement.requestPointerLock?.();
     return true;
   }
 
@@ -400,16 +425,39 @@ export class PlayerController {
     window.addEventListener('blur', () => {
       this.keys = {};
       this.dragging = false;
+      if (this.firingMouse) {
+        this.firingMouse = false;
+        this.onPrimaryFireEnd?.();
+      }
+    });
+
+    document.addEventListener('pointerlockchange', () => {
+      this.pointerLocked = document.pointerLockElement === this.domElement;
+    });
+
+    this.domElement.addEventListener('contextmenu', (e) => {
+      if (this.combatMode) e.preventDefault();
     });
 
     this.domElement.addEventListener('pointerdown', (e) => {
       if (!this.inputEnabled) return;
+      if (this.combatMode && e.button === 0 && !this.droneMode) {
+        this.firingMouse = true;
+        this.onPrimaryFireStart?.();
+        return;
+      }
       this.dragging = true;
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
     });
     window.addEventListener('pointermove', (e) => {
-      if (!this.dragging || !this.inputEnabled) return;
+      if (!this.inputEnabled) return;
+      if (this.pointerLocked) {
+        this.camYaw -= (e.movementX || 0) * 0.0028;
+        this.camPitch = THREE.MathUtils.clamp(this.camPitch + (e.movementY || 0) * 0.0024, -0.75, 1.15);
+        return;
+      }
+      if (!this.dragging) return;
       const dx = e.clientX - this.lastMouseX;
       const dy = e.clientY - this.lastMouseY;
       this.lastMouseX = e.clientX;
@@ -418,7 +466,11 @@ export class PlayerController {
       this.camYaw -= dx * 0.0055;
       this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, -0.55, 1.25);
     });
-    window.addEventListener('pointerup', () => {
+    window.addEventListener('pointerup', (e) => {
+      if (e.button === 0 && this.firingMouse) {
+        this.firingMouse = false;
+        this.onPrimaryFireEnd?.();
+      }
       this.dragging = false;
     });
 
@@ -640,11 +692,16 @@ export class PlayerController {
         this.position.x = resolved.x;
         this.position.z = resolved.z;
 
-        const targetYaw = Math.atan2(moveDir.x, moveDir.z);
+        const targetYaw = this.combatMode && !sprint ? this.camYaw : Math.atan2(moveDir.x, moveDir.z);
         let diff = targetYaw - this.facingYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         this.facingYaw += diff * Math.min(1, dt * 12);
+      } else if (this.combatMode && !this.activeVehicleId && !this.ridingDriverId) {
+        let diff = this.camYaw - this.facingYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.facingYaw += diff * Math.min(1, dt * 10);
       }
     }
 
@@ -708,9 +765,14 @@ export class PlayerController {
     } else {
       this.avatar.visible = true;
       const pivotH = this.activeVehicleId && this.vehicleSpec.riderPose === 'drive' ? 1.35 : 1.55;
-      const pivot = new THREE.Vector3(this.position.x, this.position.y + pivotH, this.position.z);
-      const minDist = this.vehicleSpec ? this.vehicleSpec.camDist : this.camDist;
-      const dist = Math.max(this.camDist, minDist);
+      const shoulder = this.combatMode && !this.activeVehicleId && !this.ridingDriverId ? -0.62 : 0;
+      const pivot = new THREE.Vector3(
+        this.position.x + rightVec.x * shoulder,
+        this.position.y + pivotH,
+        this.position.z + rightVec.z * shoulder
+      );
+      const minDist = this.vehicleSpec ? this.vehicleSpec.camDist : this.combatMode ? 4.4 : this.camDist;
+      const dist = this.combatMode && !this.activeVehicleId ? Math.min(this.camDist, 5.2) : Math.max(this.camDist, minDist);
       const offsetX = -Math.sin(this.camYaw) * Math.cos(this.camPitch) * dist;
       const offsetY = Math.sin(this.camPitch) * dist;
       const offsetZ = -Math.cos(this.camYaw) * Math.cos(this.camPitch) * dist;
@@ -723,12 +785,21 @@ export class PlayerController {
         desired.y = Math.min(desired.y, -0.95);
       }
 
-      this.camera.position.lerp(desired, Math.min(1, dt * 14));
+      this.camera.position.lerp(desired, Math.min(1, dt * 16));
       if (this.cameraShake > 0.01) {
         this.camera.position.x += (Math.random() - 0.5) * this.cameraShake;
         this.camera.position.y += (Math.random() - 0.5) * this.cameraShake * 0.7;
       }
-      this.camera.lookAt(pivot);
+      if (this.combatMode && !this.activeVehicleId) {
+        const aimAhead = new THREE.Vector3(
+          pivot.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * 28,
+          pivot.y - Math.sin(this.camPitch) * 28,
+          pivot.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * 28
+        );
+        this.camera.lookAt(aimAhead);
+      } else {
+        this.camera.lookAt(pivot);
+      }
     }
   }
 }

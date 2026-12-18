@@ -18,6 +18,11 @@ import { MultiplayerClient } from './gameplay/MultiplayerClient.js';
 import { AccountClient } from './gameplay/AccountClient.js';
 import { InventoryManager } from './items/InventoryManager.js';
 import { applyEquipmentToAvatar, setAvatarShieldVisual } from './items/EquipmentRenderer.js';
+import { UpsideDownProps } from './upside_down/UpsideDownProps.js';
+import { FIREARMS_CATALOG } from './upside_down/FirearmsCatalog.js';
+import { applyGunToAvatar, createFirstPersonViewmodel } from './upside_down/GunRenderer.js';
+import { ShootingSystem } from './upside_down/ShootingSystem.js';
+import { ZombieManager } from './upside_down/ZombieManager.js';
 import { getVehicleSpec } from './vehicles/VehicleCatalog.js';
 import { CharacterCreatorUI } from './ui/CharacterCreatorUI.js';
 import { HudUI } from './ui/HudUI.js';
@@ -55,6 +60,7 @@ async function bootstrap() {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.45, 3200);
   camera.position.set(-10, 42, 130);
+  scene.add(camera); // Required so 1st-person FPS weapon viewmodel attached to camera renders cleanly!
 
   setProgress(28, '生成国科大红砖、石材、玻璃幕墙 PBR 纹理...');
   await yieldFrame();
@@ -88,6 +94,16 @@ async function bootstrap() {
   const combatFx = new CombatEffects(scene);
   const controller = new PlayerController(camera, canvas, physics, scene);
   const minimap = new MinimapRenderer(document.getElementById('minimap-canvas'));
+
+  // Left 4 Dead Upside-Down Realm Subsystems (里界 · 果壳求生之路)
+  const upsideDownProps = new UpsideDownProps(scene, physics);
+  const shooting = new ShootingSystem(scene);
+  const zombies = new ZombieManager(scene, physics, upsideDownProps, combatFx);
+  const fpsViewmodel = createFirstPersonViewmodel(camera);
+
+  let currentRealm = 'surface'; // 'surface' | 'upside_down'
+  let firingHeld = false;
+  let hitMarkerTimer = 0;
 
   let inWorld = false;
   let playerProfile = getDefaultProfile();
@@ -144,7 +160,7 @@ async function bootstrap() {
     }
   };
 
-  const spawnPlayer = (profile, spawnLandmarkId = 'west-gate', keepPos = false) => {
+  const spawnPlayer = (profile, spawnLandmarkId = 'west-gate', keepPos = false, targetRealm = null) => {
     playerProfile = profile;
     if (playerAvatar) {
       scene.remove(playerAvatar);
@@ -171,18 +187,28 @@ async function bootstrap() {
     inWorld = true;
     controller.inputEnabled = true;
     hud.show();
+    if (targetRealm) {
+      enterRealm(targetRealm, true);
+    } else if (currentRealm === 'upside_down') {
+      applyGunToAvatar(playerAvatar, shooting.activeGunId);
+    }
     mp.connect(profile, [controller.position.x, controller.position.y, controller.position.z], controller.activeVehicleId);
     scheduleCloudAccountSave();
   };
 
-  const creator = new CharacterCreatorUI(playerProfile, (profile, spawnId) => {
+  const creator = new CharacterCreatorUI(playerProfile, (profile, spawnId, selectedRealm = 'surface') => {
     const alreadyInWorld = Boolean(playerAvatar);
-    spawnPlayer(profile, spawnId, false);
+    spawnPlayer(profile, spawnId, false, selectedRealm);
     if (!alreadyInWorld) {
-      hud.addSystemMessage(`欢迎 ${profile.name}（${profile.institute}）来到中国科学院大学雁栖湖校区！`);
-      hud.addSystemMessage('提示：按 T 打开果壳车库（单车/小电驴/摩托/超跑/劳斯莱斯），按 K 打开猫谱撸猫，按 M 传送全校地标！');
+      if (selectedRealm === 'upside_down') {
+        hud.addSystemMessage(`☣️ 欢迎 ${profile.name || '幸存者'} 踏入【里界 · 雁栖求生之路】！`);
+        hud.addSystemMessage('提示：左键/J 射击，右键拖拽或 C 锁定准星，1~5 切换枪械，R 换弹，Q 扔手雷，V 切第一人称持枪视角，绿色安全屋内可按 E 补给弹药与急救包！');
+      } else {
+        hud.addSystemMessage(`欢迎 ${profile.name || '果壳同学'}（${profile.institute}）来到中国科学院大学雁栖湖校区！`);
+        hud.addSystemMessage('提示：按 T 打开果壳车库，按 K 打开猫谱撸猫，按 I 打开背包装备，右上角可随时切换进入【里界 · 求生之路】！');
+      }
     } else {
-      hud.addSystemMessage(`已更新人物形象：${profile.name}`);
+      hud.addSystemMessage(`已更新人物形象：${profile.name || '果壳同学'}`);
     }
   });
 
@@ -413,6 +439,254 @@ async function bootstrap() {
 
   document.getElementById('btn-inv-dock')?.addEventListener('click', () => inventoryUI.toggle());
 
+  // ================= DUAL-REALM SWITCHER (表界 <-> 里界 · 雁栖求生之路) =================
+  const crosshairEl = document.getElementById('crosshair');
+  const hitMarkerEl = document.getElementById('hit-marker');
+  const waveHudEl = document.getElementById('zombie-wave-hud');
+  const safeBadgeEl = document.getElementById('safehouse-badge');
+  const tankBarEl = document.getElementById('tank-boss-bar');
+  const weaponHudEl = document.getElementById('weapon-hud');
+  const realmPillEl = document.getElementById('hud-realm-pill');
+  const realmSwitchBtn = document.getElementById('btn-realm-switch');
+  const gameoverModal = document.getElementById('zombie-gameover-modal');
+
+  const renderWeaponSlotsBar = () => {
+    const bar = document.getElementById('weapon-slots-bar');
+    if (!bar) return;
+    bar.innerHTML = '';
+    for (const g of FIREARMS_CATALOG) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `weapon-slot-btn${shooting.activeGunId === g.id ? ' active' : ''}`;
+      btn.innerHTML = `<span>${g.keyNum} ${g.icon}</span><span>${g.shortName}</span>`;
+      btn.addEventListener('click', () => switchFirearm(g.id));
+      bar.appendChild(btn);
+    }
+  };
+
+  const renderWeaponHud = () => {
+    if (currentRealm !== 'upside_down') return;
+    const st = shooting.getHudState();
+    document.getElementById('wep-icon').textContent = st.spec.icon;
+    document.getElementById('wep-name').textContent = st.spec.name;
+    document.getElementById('wep-sub').textContent = st.spec.auto
+      ? '全自动连射 · 左键/J 按住扫射 · 右键拖拽瞄准'
+      : '半自动点射 · 左键/J 射击 · 暴击头部 2× 伤害';
+    document.getElementById('wep-mag').textContent = st.adrenalineSec > 0 ? '∞' : String(st.mag);
+    document.getElementById('wep-reserve').textContent =
+      st.reserve === Infinity ? '∞' : String(st.reserve);
+    document.getElementById('wep-grenades').textContent = `×${st.grenades}`;
+
+    const reloadBar = document.getElementById('wep-reload-bar');
+    const reloadFill = document.getElementById('wep-reload-fill');
+    if (reloadBar && reloadFill) {
+      reloadBar.classList.toggle('hidden', !st.reloading);
+      reloadFill.style.width = `${Math.round(st.reloadProgress * 100)}%`;
+    }
+
+    const adrPill = document.getElementById('wep-adrenaline-pill');
+    const adrSec = document.getElementById('wep-adrenaline-sec');
+    if (adrPill && adrSec) {
+      adrPill.classList.toggle('hidden', st.adrenalineSec <= 0);
+      adrSec.textContent = String(st.adrenalineSec);
+    }
+    renderWeaponSlotsBar();
+  };
+
+  const renderWaveHud = () => {
+    if (currentRealm !== 'upside_down') return;
+    const ws = zombies.getHudState();
+    document.getElementById('wave-title').textContent =
+      ws.intermissionSec > 0 ? `⏳ 第 ${ws.wave} 波守住！下一波 ${ws.intermissionSec}s` : `☣️ 第 ${ws.wave} 波尸潮`;
+    document.getElementById('wave-rem').textContent = `剩余 ${ws.remaining}`;
+    document.getElementById('wave-kills').textContent = `击杀 ${ws.kills}`;
+    document.getElementById('wave-combo').textContent = `连杀 ×${ws.combo}`;
+
+    if (ws.tankBoss) {
+      tankBarEl?.classList.remove('hidden');
+      document.getElementById('tank-boss-name').textContent = `🔥 ${ws.tankBoss.name}`;
+      document.getElementById('tank-boss-hp-text').textContent = `${Math.round(ws.tankBoss.hp)} / ${ws.tankBoss.maxHp}`;
+      const pct = Math.max(0, Math.min(100, (ws.tankBoss.hp / ws.tankBoss.maxHp) * 100));
+      document.getElementById('tank-boss-hp-fill').style.width = `${pct}%`;
+    } else {
+      tankBarEl?.classList.add('hidden');
+    }
+  };
+
+  function switchFirearm(gunId) {
+    if (currentRealm !== 'upside_down') return;
+    const spec = shooting.selectWeapon(gunId);
+    applyGunToAvatar(playerAvatar, spec.id);
+    fpsViewmodel.setGun(spec.id);
+    renderWeaponHud();
+  }
+
+  function fireCurrentGun() {
+    if (currentRealm !== 'upside_down' || controller.koTimer > 0 || controller.droneMode) return;
+    if (controller.activeVehicleId && !['bike', 'ebike', 'moto'].includes(controller.activeVehicleId)) return;
+    if (accountUI.isOpen() || inventoryUI.isOpen() || hud.isModalOpen()) return;
+
+    controller.faceCameraDirection();
+    const muzzlePos = new THREE.Vector3();
+    if (controller.firstPerson) {
+      fpsViewmodel.getMuzzleWorldPos(muzzlePos);
+    } else if (playerAvatar?.userData?.gunMuzzle) {
+      playerAvatar.userData.gunMuzzle.getWorldPosition(muzzlePos);
+    } else {
+      muzzlePos.set(controller.position.x, controller.position.y + 1.4, controller.position.z);
+    }
+
+    const eqStats = inventory.getComputedStats();
+    const dmgMul = 1 + Math.max(0, (eqStats.attackDamage - 16) * 0.015);
+    const res = shooting.tryFire({
+      camera,
+      muzzleWorldPos: muzzlePos,
+      zombieHitboxes: zombies.getHitboxes(),
+      zombieManager: zombies,
+      combatFx,
+      damageMul: dmgMul,
+      onHitMarker: (isCrit) => {
+        hitMarkerTimer = 0.14;
+        hitMarkerEl?.classList.remove('hidden');
+        hitMarkerEl?.classList.toggle('crit', isCrit);
+      },
+    });
+    if (res.fired) {
+      controller.cameraShake = Math.max(controller.cameraShake, res.spec.id === 'sniper' || res.spec.id === 'shotgun' ? 0.22 : 0.06);
+      renderWeaponHud();
+    }
+  }
+
+  function enterRealm(realm, silentToast = false) {
+    const isUpside = realm === 'upside_down';
+    currentRealm = isUpside ? 'upside_down' : 'surface';
+    firingHeld = false;
+    gameoverModal?.classList.add('hidden');
+    if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+
+    sky.setRealm(currentRealm);
+    upsideDownProps.setActive(isUpside);
+    controller.combatMode = isUpside;
+    controller.koTimer = 0;
+    controller.hp = controller.maxHp;
+    hud.updateHp(controller.hp, controller.maxHp);
+
+    // Hide peaceful daytime life in 里界, restore in 表界!
+    for (const n of npcs.npcs) n.avatar.visible = !isUpside;
+    for (const c of cats.cats) c.mesh.visible = !isUpside;
+    for (const b of wildlife.boars) b.mesh.visible = !isUpside;
+    for (const s of wildlife.snakes) s.mesh.visible = !isUpside;
+    for (const c of wildlife.groundCrows) c.mesh.visible = !isUpside;
+    for (const c of wildlife.skyCrows) c.mesh.visible = !isUpside;
+
+    crosshairEl?.classList.toggle('hidden', !isUpside);
+    waveHudEl?.classList.toggle('hidden', !isUpside);
+    weaponHudEl?.classList.toggle('hidden', !isUpside);
+    document.getElementById('hud')?.classList.toggle('in-upside-down', isUpside);
+    document.querySelector('.time-bar')?.classList.toggle('hidden', isUpside);
+    document.getElementById('controls-legend-surface')?.classList.toggle('hidden', isUpside);
+    document.getElementById('controls-legend-upside')?.classList.toggle('hidden', !isUpside);
+
+    if (realmPillEl) {
+      realmPillEl.className = `realm-pill ${currentRealm}`;
+      realmPillEl.textContent = isUpside ? '☣️ 里界 · 求生之路' : '☀️ 表界';
+    }
+    if (realmSwitchBtn) {
+      realmSwitchBtn.classList.toggle('in-upside', isUpside);
+      realmSwitchBtn.textContent = isUpside ? '☀️ 返回表界' : '☣️ 进入里界';
+    }
+
+    if (isUpside) {
+      shooting.resetLoadout();
+      zombies.setActive(true, controller.position);
+      applyGunToAvatar(playerAvatar, shooting.activeGunId);
+      fpsViewmodel.setGun(shooting.activeGunId);
+      renderWeaponHud();
+      renderWaveHud();
+      if (!silentToast) {
+        hud.showToast('☣️ 已踏入里界 · 雁栖求生之路！', '使用 M4A1/霰弹枪/狙击枪击退尸潮，绿色安全屋内可补给与回血！');
+      }
+    } else {
+      shooting.clearProjectiles();
+      zombies.setActive(false);
+      applyGunToAvatar(playerAvatar, null);
+      fpsViewmodel.setGun(null);
+      if (playerAvatar) applyEquipmentToAvatar(playerAvatar, inventory.getEquipment());
+      if (!silentToast) {
+        hud.showToast('☀️ 已返回表界 · 晴朗雁栖校园', '欢迎回到日常校园，继续逛街打卡、撸猫或飙车吧~');
+      }
+    }
+  }
+
+  controller.onPrimaryFireStart = () => {
+    firingHeld = true;
+    fireCurrentGun();
+  };
+  controller.onPrimaryFireEnd = () => {
+    firingHeld = false;
+  };
+  controller.onCombatKo = ({ attackerName }) => {
+    firingHeld = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+    const ws = zombies.getHudState();
+    document.getElementById('go-cause').textContent = `遭到 ${attackerName || '尸潮'} 致命攻击，防线已被突破！`;
+    document.getElementById('go-wave').textContent = String(ws.wave);
+    document.getElementById('go-kills').textContent = String(ws.kills);
+    document.getElementById('go-heads').textContent = String(ws.headshots);
+    gameoverModal?.classList.remove('hidden');
+  };
+
+  zombies.onWaveUpdate = () => renderWaveHud();
+  zombies.onPickup = (type) => {
+    if (type === 'medkit') {
+      const gained = controller.heal(55);
+      hud.updateHp(controller.hp, controller.maxHp);
+      hud.showToast('➕ 拾取急救包！', `恢复 ${gained || 55} 点生命值`);
+    } else if (type === 'ammo') {
+      shooting.refillAllAmmo();
+      renderWeaponHud();
+      hud.showToast('🔫 拾取弹药补给箱！', '全部枪械弹药与破片手雷已补充！');
+    } else if (type === 'adrenaline') {
+      shooting.activateAdrenaline(12);
+      renderWeaponHud();
+      hud.showToast('💉 激活肾上腺素狂暴 (12s)！', '12 秒内无限弹药 + 极速射击与换弹！');
+    }
+  };
+
+  realmSwitchBtn?.addEventListener('click', () => {
+    enterRealm(currentRealm === 'upside_down' ? 'surface' : 'upside_down');
+  });
+  document.getElementById('btn-gun-reload')?.addEventListener('click', () => {
+    if (shooting.startReload()) renderWeaponHud();
+  });
+  document.getElementById('btn-aim-lock')?.addEventListener('click', () => {
+    controller.requestAimLock();
+  });
+  document.getElementById('btn-grenade-throw')?.addEventListener('click', () => {
+    if (currentRealm === 'upside_down' && shooting.throwGrenade(controller.position, controller.camYaw, controller.camPitch)) {
+      renderWeaponHud();
+    }
+  });
+  document.getElementById('btn-go-respawn')?.addEventListener('click', () => {
+    gameoverModal?.classList.add('hidden');
+    controller.koTimer = 0;
+    controller.hp = controller.maxHp;
+    controller.invulnTimer = 2.5;
+    hud.updateHp(controller.hp, controller.maxHp);
+    controller.teleport([-14, 0, 59], [-40, 3, 59]);
+    shooting.refillAllAmmo();
+    zombies.startNewRun(controller.position);
+    renderWeaponHud();
+    renderWaveHud();
+    hud.showToast('🔄 安全屋重新部署成功！', '弹药与生命值已补满，继续守卫雁栖湖！');
+  });
+  document.getElementById('btn-go-surface')?.addEventListener('click', () => {
+    gameoverModal?.classList.add('hidden');
+    controller.koTimer = 0;
+    controller.teleport([-14, 0, 59], [-40, 3, 59]);
+    enterRealm('surface');
+  });
+
   // ================= UCAS ACCOUNT MANAGEMENT & CLOUD SAVE SYNC =================
   const getCurrentAccountSnapshot = () => {
     const activeProf = creator.visible ? { ...creator.profile } : { ...playerProfile };
@@ -536,6 +810,10 @@ async function bootstrap() {
   }
 
   function handleBasicAttack() {
+    if (currentRealm === 'upside_down') {
+      fireCurrentGun();
+      return;
+    }
     if (controller.activeVehicleId || controller.ridingDriverId) {
       hud.showToast('👊 请先下车再发动普攻', '按 B 下车步行即可出拳，或在车上按 H 鸣笛 / 加速碰撞！');
       return;
@@ -610,6 +888,22 @@ async function bootstrap() {
   }
 
   function handleInteract() {
+    if (currentRealm === 'upside_down') {
+      const station = upsideDownProps.getNearestStation(controller.position, 4.4);
+      if (station) {
+        if (station.type === 'ammo') {
+          shooting.refillAllAmmo();
+          renderWeaponHud();
+          hud.showToast('🔫 安全屋弹药补给完成！', '5 款枪械弹药与破片手雷已全部补满！');
+        } else {
+          const gained = controller.heal(100);
+          hud.updateHp(controller.hp, controller.maxHp);
+          combatFx.playReloadSound?.();
+          hud.showToast('➕ 安全屋医疗站包扎完成！', `恢复 ${gained || 0} 点生命值 (${Math.round(controller.hp)}/${controller.maxHp})`);
+        }
+        return;
+      }
+    }
     if (hud.isNpcDialogOpen()) {
       hud.hideNpcDialog();
       return;
@@ -728,18 +1022,41 @@ async function bootstrap() {
     } else if (e.code === 'KeyJ') {
       handleBasicAttack();
     } else if (e.code === 'KeyR') {
-      handleTogglePassenger();
+      if (currentRealm === 'upside_down' && !nearbyBoardableDriver) {
+        if (shooting.startReload()) renderWeaponHud();
+      } else {
+        handleTogglePassenger();
+      }
+    } else if (e.code === 'KeyQ') {
+      if (currentRealm === 'upside_down') {
+        if (shooting.throwGrenade(controller.position, controller.camYaw, controller.camPitch)) {
+          renderWeaponHud();
+        } else {
+          hud.showToast('💣 手雷已用完', '前往绿色安全屋弹药箱 [E] 或击杀特感补给！');
+        }
+      }
+    } else if (e.code === 'KeyC') {
+      if (currentRealm === 'upside_down' && !controller.droneMode) {
+        controller.requestAimLock();
+      }
     } else if (e.code === 'KeyH') {
       hud.handlers.onHonkHorn();
-    } else if (e.code === 'Digit1') {
-      hud.handlers.onEmote('wave');
-    } else if (e.code === 'Digit2') {
-      hud.handlers.onEmote('cheer');
-    } else if (e.code === 'Digit3') {
-      hud.handlers.onEmote('sit');
-    } else if (e.code === 'Digit4') {
-      hud.handlers.onEmote('dance');
-    } else if (['Digit5', 'Digit6', 'Digit7', 'Digit8'].includes(e.code)) {
+    } else if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(e.code)) {
+      if (currentRealm === 'upside_down') {
+        const gunMap = { Digit1: 'pistol', Digit2: 'smg', Digit3: 'shotgun', Digit4: 'rifle' };
+        switchFirearm(gunMap[e.code]);
+      } else {
+        const emoteMap = { Digit1: 'wave', Digit2: 'cheer', Digit3: 'sit', Digit4: 'dance' };
+        hud.handlers.onEmote(emoteMap[e.code]);
+      }
+    } else if (e.code === 'Digit5') {
+      if (currentRealm === 'upside_down') {
+        switchFirearm('sniper');
+      } else {
+        const quick = inventory.getQuickConsumables(4);
+        if (quick[0]) useConsumableItem(quick[0].item.id);
+      }
+    } else if (['Digit6', 'Digit7', 'Digit8'].includes(e.code)) {
       const idx = Number(e.code.slice(5)) - 5;
       const quick = inventory.getQuickConsumables(4);
       if (quick[idx]) useConsumableItem(quick[idx].item.id);
@@ -825,8 +1142,9 @@ async function bootstrap() {
         }
       }
 
-      // Disable character WASD while Account/Inventory or any HUD Modal is open
-      controller.inputEnabled = !accountUI.isOpen() && !inventoryUI.isOpen() && !hud.isModalOpen();
+      // Disable character WASD while Account/Inventory/Gameover or any HUD Modal is open
+      const goOpen = gameoverModal && !gameoverModal.classList.contains('hidden');
+      controller.inputEnabled = !accountUI.isOpen() && !inventoryUI.isOpen() && !hud.isModalOpen() && !goOpen;
 
       // Tick active item buffs (speed / damage / shield) & update HUD buff pills
       const buffExpired = inventory.updateBuffs(dt);
@@ -838,9 +1156,46 @@ async function bootstrap() {
       }
 
       controller.update(dt, elapsed);
-      npcs.update(dt, elapsed, controller.position);
-      cats.update(dt, elapsed, controller.position);
-      wildlife.update(dt, elapsed, controller.position);
+      if (currentRealm === 'surface') {
+        npcs.update(dt, elapsed, controller.position);
+        cats.update(dt, elapsed, controller.position);
+        wildlife.update(dt, elapsed, controller.position);
+      } else {
+        const focusP = controller.droneMode ? controller.dronePos : controller.position;
+        upsideDownProps.update(dt, elapsed, focusP);
+        zombies.update(dt, elapsed, controller.position, controller);
+        shooting.update(dt, physics, zombies, combatFx);
+
+        // Full-auto hold-to-fire for SMG / M4A1
+        if (firingHeld && shooting.getActiveSpec().auto && controller.inputEnabled) {
+          fireCurrentGun();
+        }
+        // Vehicle zombie roadkill ramming!
+        if (controller.activeVehicleId && controller.vehicleSpec) {
+          zombies.handleVehicleCollisions(controller.position, controller.vehicleSpec, controller.vehicleSpeed, (bx, bz) => {
+            controller.knockbackVel.set(bx, 0, bz);
+            controller.vehicleSpeed *= -0.3;
+          });
+        }
+        // FPS 3D weapon viewmodel + 3rd-person muzzle flash
+        const showFpsGun = controller.firstPerson && !controller.droneMode && !controller.activeVehicleId && !goOpen;
+        const reloadProg = shooting.reloadTotal > 0 && shooting.reloadTimer > 0 ? 1 - shooting.reloadTimer / shooting.reloadTotal : 0;
+        fpsViewmodel.updateVisual(showFpsGun, shooting.recoil, reloadProg);
+        if (playerAvatar?.userData?.gunFlash) {
+          playerAvatar.userData.gunFlash.visible = shooting.recoil > 0.55;
+        }
+        if (hitMarkerTimer > 0) {
+          hitMarkerTimer -= dt;
+          if (hitMarkerTimer <= 0) hitMarkerEl?.classList.add('hidden');
+        }
+        const sh = upsideDownProps.isInSafeHouse(controller.position);
+        safeBadgeEl?.classList.toggle('hidden', !sh);
+        if (shooting.reloadTimer > 0 || shooting.adrenalineTimer > 0) renderWeaponHud();
+        if (Math.floor(elapsed * 4) !== Math.floor((elapsed - dt) * 4)) {
+          renderWaveHud();
+          renderWeaponHud();
+        }
+      }
       combatFx.update(dt);
       mp.update(dt, elapsed, {
         pos: controller.position,
@@ -908,7 +1263,9 @@ async function bootstrap() {
         controller.ridingDriverId,
         controller.ridingSeatIndex,
         controller.maxHp,
-        inventory.getEquipment()
+        inventory.getEquipment(),
+        currentRealm,
+        currentRealm === 'upside_down' ? shooting.activeGunId : null
       );
       hud.updateHp(controller.hp, controller.maxHp);
 
@@ -942,28 +1299,41 @@ async function bootstrap() {
       }
       hud.updateCurrentZone(nearestLm);
 
-      nearbyCat = cats.getNearestCat(controller.position, 4.4);
-      hud.setNearbyCat(nearbyCat);
-
-      const nearNpc = npcs.getNearestNpc(controller.position, 5.0);
-      const nearWild = wildlife.getNearestWildlife(controller.position, 9.0);
-      if (nearbyCat) {
-        currentInteractTarget = null;
-        hud.setInteractPrompt(null);
-      } else if (nearNpc) {
-        currentInteractTarget = { type: 'npc', npc: nearNpc };
-        hud.setInteractPrompt(`与 ${nearNpc.def.profile.name} 交谈`);
-      } else if (nearWild) {
-        currentInteractTarget = { type: 'wildlife', animal: nearWild };
-        const icon = nearWild.type === 'boar' ? '🐗' : nearWild.type === 'crow' ? '🐦‍⬛' : '🐍';
-        hud.setInteractPrompt(`${icon} 生态观察：${nearWild.name}`);
-      } else if (nearestLm && nearestLm.checkin) {
-        currentInteractTarget = { type: 'landmark', landmark: nearestLm };
-        const done = hud.collectedStamps.has(nearestLm.id);
-        hud.setInteractPrompt(done ? `重新打卡：${nearestLm.name}` : `打卡集章：${nearestLm.name}`);
+      if (currentRealm === 'upside_down') {
+        const station = upsideDownProps.getNearestStation(controller.position, 4.4);
+        nearbyCat = null;
+        hud.setNearbyCat(null);
+        if (station) {
+          currentInteractTarget = { type: 'station', station };
+          hud.setInteractPrompt(station.type === 'ammo' ? '补充全部弹药与手雷' : '安全屋急救站恢复生命');
+        } else {
+          currentInteractTarget = null;
+          hud.setInteractPrompt(null);
+        }
       } else {
-        currentInteractTarget = null;
-        hud.setInteractPrompt(null);
+        nearbyCat = cats.getNearestCat(controller.position, 4.4);
+        hud.setNearbyCat(nearbyCat);
+
+        const nearNpc = npcs.getNearestNpc(controller.position, 5.0);
+        const nearWild = wildlife.getNearestWildlife(controller.position, 9.0);
+        if (nearbyCat) {
+          currentInteractTarget = null;
+          hud.setInteractPrompt(null);
+        } else if (nearNpc) {
+          currentInteractTarget = { type: 'npc', npc: nearNpc };
+          hud.setInteractPrompt(`与 ${nearNpc.def.profile.name} 交谈`);
+        } else if (nearWild) {
+          currentInteractTarget = { type: 'wildlife', animal: nearWild };
+          const icon = nearWild.type === 'boar' ? '🐗' : nearWild.type === 'crow' ? '🐦‍⬛' : '🐍';
+          hud.setInteractPrompt(`${icon} 生态观察：${nearWild.name}`);
+        } else if (nearestLm && nearestLm.checkin) {
+          currentInteractTarget = { type: 'landmark', landmark: nearestLm };
+          const done = hud.collectedStamps.has(nearestLm.id);
+          hud.setInteractPrompt(done ? `重新打卡：${nearestLm.name}` : `打卡集章：${nearestLm.name}`);
+        } else {
+          currentInteractTarget = null;
+          hud.setInteractPrompt(null);
+        }
       }
 
       hud.updateStatus(controller.position, {
@@ -978,9 +1348,11 @@ async function bootstrap() {
         controller.droneMode ? controller.dronePos : controller.position,
         controller.droneMode ? controller.camYaw : controller.facingYaw,
         mp.getRemotePositions(),
-        npcs.npcs,
-        cats.cats,
-        wildlife.getAllForMinimap()
+        currentRealm === 'surface' ? npcs.npcs : [],
+        currentRealm === 'surface' ? cats.cats : [],
+        currentRealm === 'upside_down'
+          ? zombies.zombies.filter((z) => !z.dying).map((z) => ({ type: z.spec.isBoss ? 'boar' : 'snake', x: z.position.x, z: z.position.z }))
+          : wildlife.getAllForMinimap()
       );
     }
 

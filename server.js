@@ -291,6 +291,8 @@ wss.on('connection', (ws, req) => {
         hp: typeof msg.hp === 'number' ? msg.hp : 100,
         maxHp: typeof msg.maxHp === 'number' ? msg.maxHp : 100,
         equipment: msg.equipment && typeof msg.equipment === 'object' ? msg.equipment : {},
+        realm: msg.realm === 'upside_down' ? 'upside_down' : 'surface',
+        gunId: msg.gunId || null,
         ridingDriverId: msg.ridingDriverId || null,
         seatIndex: Number(msg.seatIndex || 0),
       };
@@ -308,6 +310,8 @@ wss.on('connection', (ws, req) => {
       if (msg.equipment && typeof msg.equipment === 'object') {
         entry.state.equipment = msg.equipment;
       }
+      entry.state.realm = msg.realm === 'upside_down' ? 'upside_down' : 'surface';
+      entry.state.gunId = msg.gunId || null;
       entry.state.ridingDriverId = msg.ridingDriverId || null;
       entry.state.seatIndex = Number(msg.seatIndex || 0);
       broadcast(
@@ -324,6 +328,8 @@ wss.on('connection', (ws, req) => {
           hp: entry.state.hp,
           maxHp: entry.state.maxHp,
           equipment: entry.state.equipment || {},
+          realm: entry.state.realm,
+          gunId: entry.state.gunId,
           ridingDriverId: entry.state.ridingDriverId,
           seatIndex: entry.state.seatIndex,
         },

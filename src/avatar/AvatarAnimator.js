@@ -227,6 +227,16 @@ export function animateAvatar(avatar, state, dt, time) {
     rkX = Math.max(0, Math.sin(t)) * 0.5;
   }
 
+  // Tactical leveled firearm aiming stance in 里界 when holding a 3D gun!
+  if (avatar.userData.activeGunId && ['idle', 'walk', 'run', 'jump'].includes(state)) {
+    raX = -1.32;
+    raZ = -0.06;
+    reX = -0.18;
+    laX = -0.95;
+    laZ = 0.32;
+    leX = -0.65;
+  }
+
   hips.position.y = lerp(hips.position.y, hipY, 14);
   torso.rotation.x = lerp(torso.rotation.x, torsoX, 14);
   torso.rotation.y = lerp(torso.rotation.y, torsoY, 14);

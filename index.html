@@ -53,6 +53,27 @@
             <!-- Account Management Bar -->
             <div id="creator-account-bar" class="creator-account-bar"></div>
 
+            <!-- Realm Selector: 表界 vs 里界 -->
+            <section class="form-section realm-section">
+              <div class="section-title">🌐 选择进入界域（表界 / 里界）</div>
+              <div id="opt-realm" class="realm-grid">
+                <button type="button" class="realm-card surface active" data-realm="surface">
+                  <div class="realm-card-head">
+                    <span class="realm-icon">☀️</span>
+                    <strong>表界 · 晴朗雁栖校园</strong>
+                  </div>
+                  <p>日常开放世界 · 打卡建筑 · 撸果壳猫 · 8款豪车驾驶 · 社交漫游</p>
+                </button>
+                <button type="button" class="realm-card upside" data-realm="upside_down">
+                  <div class="realm-card-head">
+                    <span class="realm-icon">☣️</span>
+                    <strong>里界 · 雁栖求生之路</strong>
+                  </div>
+                  <p>血月末日危机 · 5把3D枪械射击 · 尸潮生存 / 特感与 Tank Boss · 安全屋补给</p>
+                </button>
+              </div>
+            </section>
+
             <!-- Identity -->
             <section class="form-section">
               <div class="section-title">身份信息</div>
@@ -130,7 +151,7 @@
 
           <div class="creator-footer">
             <button type="button" id="btn-enter-world" class="primary-cta">
-              <span>进入雁栖湖大世界</span>
+              <span>☀️ 进入表界 · 雁栖湖大世界</span>
               <span class="cta-arrow">→</span>
             </button>
           </div>
@@ -142,12 +163,48 @@
         <!-- Red Screen-Edge Damage Flash Vignette -->
         <div id="damage-flash" class="damage-flash"></div>
 
+        <!-- Upside-Down Left 4 Dead Crosshair & Hit Marker -->
+        <div id="crosshair" class="crosshair hidden">
+          <span class="ch-line top"></span>
+          <span class="ch-line bottom"></span>
+          <span class="ch-line left"></span>
+          <span class="ch-line right"></span>
+          <span class="ch-dot"></span>
+          <div id="hit-marker" class="hit-marker hidden"></div>
+        </div>
+
+        <!-- Upside-Down Wave Director & Tank Boss HUD -->
+        <div id="zombie-wave-hud" class="zombie-wave-hud hidden">
+          <div class="hud-card wave-banner-card">
+            <span id="wave-title" class="wave-title">☣️ 第 1 波尸潮</span>
+            <span class="sep">·</span>
+            <span id="wave-rem" class="wave-metric">剩余 15</span>
+            <span class="sep">·</span>
+            <span id="wave-kills" class="wave-metric">击杀 0</span>
+            <span class="sep">·</span>
+            <span id="wave-combo" class="wave-combo">连杀 ×0</span>
+          </div>
+          <div id="safehouse-badge" class="safehouse-badge hidden">🛡️ 安全屋范围内 · 生命恢复中</div>
+          <div id="tank-boss-bar" class="tank-boss-bar hud-card hidden">
+            <div class="tank-boss-head">
+              <span id="tank-boss-name">🔥 Tank · 末日领主</span>
+              <span id="tank-boss-hp-text">1200 / 1200</span>
+            </div>
+            <div class="tank-hp-track">
+              <div id="tank-boss-hp-fill" class="tank-hp-fill" style="width: 100%"></div>
+            </div>
+          </div>
+        </div>
+
         <!-- Top Left: Brand, Location, Time & Player HP Bar -->
         <div class="hud-top-left">
           <div class="hud-card brand-card">
             <div class="brand-dot"></div>
             <div>
-              <div class="brand-main">中国科学院大学 · 雁栖湖校区</div>
+              <div class="brand-main">
+                中国科学院大学 · 雁栖湖校区
+                <span id="hud-realm-pill" class="realm-pill surface">☀️ 表界</span>
+              </div>
               <div class="brand-sub">
                 <span id="hud-zone">西区正门广场</span>
                 <span class="sep">·</span>
@@ -207,6 +264,7 @@
             <button type="button" id="btn-drone" class="icon-btn" title="无人机航拍模式 (F)">🛸 航拍</button>
             <button type="button" id="btn-lan-lobby" class="icon-btn lan-btn" title="校园网局域网联机 · 邀请同学同服游玩 (L)">🌐 联机</button>
             <button type="button" id="btn-account" class="icon-btn account-btn" title="果壳账号管理 · 登录/注册/云端存档 (U)">🔐 账号</button>
+            <button type="button" id="btn-realm-switch" class="icon-btn realm-switch-btn" title="切换表界（日常校园）与里界（求生之路打丧尸）">☣️ 进入里界</button>
             <button type="button" id="btn-photo" class="icon-btn" title="拍摄校园明信片 (P)">📷 留影</button>
           </div>
         </div>
@@ -275,7 +333,7 @@
             <div id="quick-item-bar" class="quick-item-bar hud-card" title="快捷道具栏（按 5~8 或点击使用）"></div>
           </div>
 
-          <div class="controls-legend">
+          <div class="controls-legend" id="controls-legend-surface">
             <span><kbd>WASD</kbd> 移动/驾驶</span>
             <span><kbd>J</kbd> 普通攻击</span>
             <span><kbd>R</kbd> 同乘载具</span>
@@ -285,6 +343,65 @@
             <span><kbd>B</kbd> 上/下车</span>
             <span><kbd>L</kbd> 联机</span>
             <span><kbd>M</kbd> 传送</span>
+          </div>
+          <div class="controls-legend hidden" id="controls-legend-upside">
+            <span><kbd>左键</kbd> / <kbd>J</kbd> 射击</span>
+            <span><kbd>右键拖拽</kbd> / <kbd>C</kbd> 瞄准</span>
+            <span><kbd>1~5</kbd> 切枪</span>
+            <span><kbd>R</kbd> 换弹</span>
+            <span><kbd>Q</kbd> 手雷</span>
+            <span><kbd>V</kbd> 第一人称</span>
+            <span><kbd>E</kbd> 安全屋补给</span>
+          </div>
+        </div>
+
+        <!-- Upside-Down Weapon & Ammo Panel (Bottom Right) -->
+        <div id="weapon-hud" class="weapon-hud hud-card hidden">
+          <div class="weapon-hud-top">
+            <div class="weapon-name-wrap">
+              <span id="wep-icon" class="wep-icon">🎯</span>
+              <div>
+                <div id="wep-name" class="wep-name">M4A1 突击步枪</div>
+                <div id="wep-sub" class="wep-sub">全自动 · 左键/J 开火 · 右键拖拽/C 锁准星</div>
+              </div>
+            </div>
+            <button type="button" id="btn-grenade-throw" class="grenade-pill" title="投掷高爆破片手雷 (Q)">
+              💣 <span id="wep-grenades">×3</span> <kbd>Q</kbd>
+            </button>
+          </div>
+          <div class="weapon-ammo-row">
+            <div class="weapon-ammo-nums">
+              <span id="wep-mag" class="wep-mag">30</span>
+              <span class="wep-slash">/</span>
+              <span id="wep-reserve" class="wep-reserve">210</span>
+            </div>
+            <div class="weapon-mini-btns">
+              <button type="button" id="btn-gun-reload" class="mini-btn" title="换弹 (R)">🔄 换弹 R</button>
+              <button type="button" id="btn-aim-lock" class="mini-btn accent" title="切换鼠标锁定瞄准 (C)">🎯 锁准星 C</button>
+            </div>
+          </div>
+          <div id="wep-reload-bar" class="wep-reload-bar hidden">
+            <div id="wep-reload-fill" class="wep-reload-fill" style="width:0%"></div>
+          </div>
+          <div id="wep-adrenaline-pill" class="wep-adrenaline-pill hidden">💉 肾上腺素狂暴 · 无限弹药高射速 (<span id="wep-adrenaline-sec">12</span>s)</div>
+          <div id="weapon-slots-bar" class="weapon-slots-bar"></div>
+        </div>
+
+        <!-- Upside-Down Game Over Modal -->
+        <div id="zombie-gameover-modal" class="modal-backdrop hidden" style="z-index:88;">
+          <div class="modal-card zombie-gameover-card">
+            <div class="go-kicker">☣️ 里界失守 · YOU WERE OVERRUN</div>
+            <h3>防线被尸潮突破</h3>
+            <p id="go-cause">遭到感染者围攻倒下，幸存者小队等待你的重返！</p>
+            <div class="go-stats">
+              <div><span>坚持波次</span><strong id="go-wave">1</strong></div>
+              <div><span>击杀丧尸</span><strong id="go-kills">0</strong></div>
+              <div><span>精准爆头</span><strong id="go-heads">0</strong></div>
+            </div>
+            <div class="go-actions">
+              <button type="button" id="btn-go-respawn" class="primary-cta" style="flex:1;justify-content:center;">🔄 在安全屋满血重新部署</button>
+              <button type="button" id="btn-go-surface" class="mini-btn" style="padding:12px 18px;font-size:13.5px;">☀️ 撤离返回表界校园</button>
+            </div>
           </div>
         </div>
 
